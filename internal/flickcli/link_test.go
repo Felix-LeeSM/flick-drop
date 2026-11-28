@@ -120,3 +120,52 @@ func TestBuildShareLinkOmitsKeyForModelA(t *testing.T) {
 		t.Errorf("model A link %q carries a fragment", built)
 	}
 }
+
+// 잘못된 scheme은 고칠 방법을 말하고, 키가 든 fragment는 오류에 싣지 않는다.
+func TestLinkSchemeErrorsNameTheFixAndHideTheFragment(t *testing.T) {
+	withTimeout(t, time.Minute)
+	const key = "AGE-SECRET-KEY-PQ-1SECRETPART"
+	parsers := map[string]func(string) error{
+		"share": func(raw string) error { _, err := ParseShareLink(raw); return err },
+		"live": func(raw string) error {
+			_, ok, err := ParseLiveLink(raw)
+			if !ok {
+				return nil
+			}
+			return err
+		},
+		"submission": func(raw string) error { _, err := ParseSubmissionLink(raw); return err },
+		"retrieval":  func(raw string) error { _, err := ParseRetrievalLink(raw); return err },
+	}
+	for _, tc := range []struct {
+		name, parser, raw string
+		want              []string
+	}{
+		{"share without scheme", "share", "flick.example/s/abc123#key=" + key, []string{"no scheme", "https://flick.example/s/abc123"}},
+		{"share with ftp", "share", "ftp://flick.example/s/abc123#key=" + key, []string{"ftp://", "https://", "http://"}},
+		{"share without host", "share", "https:///s/abc123#key=" + key, []string{"no host"}},
+		{"live without scheme", "live", "flick.example/#code=305817", []string{"no scheme", "https://flick.example/#code=305817"}},
+		{"live with ftp", "live", "ftp://flick.example/#code=305817", []string{"ftp://", "https://"}},
+		{"submission without scheme", "submission", "flick.example/r/req1#submit=" + key + "&fp=x", []string{"no scheme", "https://flick.example/r/req1"}},
+		{"retrieval with ftp", "retrieval", "ftp://flick.example/r/req1/receive#receive=tok&key=" + key, []string{"ftp://", "https://"}},
+		{"scheme only inside the query", "share", "flick.example/s/abc?next=https://x#key=" + key, []string{"no scheme"}},
+		{"share with a bad escape", "share", "https://flick.example/s/abc%zz#key=" + key, []string{"not a valid URL"}},
+		{"request link given to open", "share", "https://flick.example/r/req1#submit=" + key + "&fp=x", []string{"/s/<id>"}},
+		{"live code after a key", "live", "ftp://flick.example/s/abc#key=" + key + "#code=305817", []string{"ftp://"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := parsers[tc.parser](tc.raw)
+			if err == nil {
+				t.Fatalf("accepted %q", tc.raw)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not mention %q", err, want)
+				}
+			}
+			if strings.Contains(err.Error(), key) {
+				t.Errorf("error %q repeats the fragment key", err)
+			}
+		})
+	}
+}

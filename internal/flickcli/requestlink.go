@@ -101,12 +101,12 @@ func BuildRetrievalLink(origin, id, token string, identity *age.HybridIdentity) 
 // The origin keeps any path prefix before /r/, like ParseShareLink does for /s/.
 func parseRequestURL(raw string, wantReceive bool) (origin, id, fragment string, err error) {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || len(raw) > 2048 || !strings.Contains(raw, "://") {
+	if raw == "" || len(raw) > 2048 {
 		return "", "", "", errors.New("give a full request link (https://…/r/…)")
 	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" {
-		return "", "", "", errors.New("give a full request link (https://…/r/…)")
+	parsed, err := parseLinkURL(raw, withoutFragment(raw), "request link")
+	if err != nil {
+		return "", "", "", err
 	}
 	if parsed.RawQuery != "" {
 		return "", "", "", errors.New("a request link carries no query string")

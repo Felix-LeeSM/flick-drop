@@ -28,32 +28,26 @@ func ParseShareLink(raw string) (ShareLink, error) {
 		return ShareLink{}, errors.New("a share link or secret ID is required")
 	}
 
-	// A slash here means a malformed URL, not an ID; fail before a pointless round trip.
-	if !strings.Contains(trimmed, "://") {
-		if strings.ContainsAny(trimmed, "/#?") {
-			return ShareLink{}, fmt.Errorf("%q is neither a full share link nor a secret ID", raw)
-		}
+	// A bare ID has no scheme, host, or fragment; anything else is a link and must be a full one.
+	if !strings.Contains(trimmed, "://") && !strings.ContainsAny(trimmed, "/#?") {
 		return ShareLink{ID: trimmed}, nil
 	}
-
-	parsed, err := url.Parse(trimmed)
+	shown := withoutFragment(trimmed)
+	parsed, err := parseLinkURL(trimmed, shown, "share link")
 	if err != nil {
-		return ShareLink{}, fmt.Errorf("could not parse the share link: %w", err)
-	}
-	if parsed.Host == "" {
-		return ShareLink{}, fmt.Errorf("share link %q has no host", raw)
+		return ShareLink{}, err
 	}
 
 	prefix, id, found := strings.Cut(parsed.Path, SharePath)
 	if !found || id == "" {
-		return ShareLink{}, fmt.Errorf("share link %q does not contain a %s<id> path", raw, SharePath)
+		return ShareLink{}, fmt.Errorf("share link %q does not contain a %s<id> path", shown, SharePath)
 	}
 	if strings.Contains(id, "/") {
-		return ShareLink{}, fmt.Errorf("share link %q has extra path segments after the secret ID", raw)
+		return ShareLink{}, fmt.Errorf("share link %q has extra path segments after the secret ID", shown)
 	}
 	id, err = url.PathUnescape(id)
 	if err != nil {
-		return ShareLink{}, fmt.Errorf("secret ID in %q is not valid: %w", raw, err)
+		return ShareLink{}, fmt.Errorf("secret ID in %q is not valid", shown)
 	}
 
 	link := ShareLink{
@@ -73,6 +67,33 @@ func ParseShareLink(raw string) (ShareLink, error) {
 		link.Identity = identity
 	}
 	return link, nil
+}
+
+// parseLinkURL parses a full Flick link of the named kind; errors quote shown, which
+// for a share or request link is withoutFragment(raw) because that fragment holds a key.
+func parseLinkURL(raw, shown, kind string) (*url.URL, error) {
+	if !strings.Contains(raw, "://") {
+		return nil, fmt.Errorf("%s %q has no scheme; write it in full, like https://%s", kind, shown, strings.TrimPrefix(shown, "//"))
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s %q is not a valid URL", kind, shown)
+	}
+	if parsed.Scheme == "" {
+		return nil, fmt.Errorf("%s %q has no scheme; write it in full, starting with https://", kind, shown)
+	}
+	if parsed.Scheme != "https" && parsed.Scheme != "http" {
+		return nil, fmt.Errorf("%s %q starts with %s://; a Flick link starts with https:// or http://", kind, shown, parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return nil, fmt.Errorf("%s %q has no host; it should look like https://flick.example/…", kind, shown)
+	}
+	return parsed, nil
+}
+
+func withoutFragment(raw string) string {
+	before, _, _ := strings.Cut(raw, "#")
+	return before
 }
 
 func BuildShareLink(origin, id string, identity *age.HybridIdentity) string {

@@ -330,9 +330,15 @@ func TestNormalizeServerAddsHTTPSToABareHost(t *testing.T) {
 			t.Errorf("normalizeServer(%q) = %q, %v; want %q", raw, got, err, want)
 		}
 	}
-	for _, raw := range []string{"", "ftp://flick.example", "https://", "http:///path"} {
-		if got, err := normalizeServer(raw); err == nil {
-			t.Errorf("normalizeServer(%q) = %q, want an error", raw, got)
+	for raw, says := range map[string]string{
+		"":                    "has no host",
+		"ftp://flick.example": "starts with ftp://; a server URL starts with https:// or http://",
+		"https://":            "has no host",
+		"http:///path":        "has no host",
+	} {
+		got, err := normalizeServer(raw)
+		if err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("normalizeServer(%q) = %q, %v; want an error saying %q", raw, got, err, says)
 		}
 	}
 }
