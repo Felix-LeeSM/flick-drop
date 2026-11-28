@@ -79,6 +79,9 @@ func parseLinkURL(raw, shown, kind string) (*url.URL, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s %q is not a valid URL", kind, shown)
 	}
+	if parsed.Scheme == "" {
+		return nil, fmt.Errorf("%s %q has no scheme; write it in full, starting with https://", kind, shown)
+	}
 	if parsed.Scheme != "https" && parsed.Scheme != "http" {
 		return nil, fmt.Errorf("%s %q starts with %s://; a Flick link starts with https:// or http://", kind, shown, parsed.Scheme)
 	}

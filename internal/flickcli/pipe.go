@@ -67,7 +67,7 @@ func ParseLiveLink(raw string) (link LiveLink, ok bool, err error) {
 		}
 		return LiveLink{Code: code}, true, nil
 	}
-	parsed, err := parseLinkURL(trimmed, trimmed, "live transfer link")
+	parsed, err := parseLinkURL(trimmed, liveLinkShown(trimmed), "live transfer link")
 	if err != nil {
 		return LiveLink{}, true, err
 	}
@@ -81,6 +81,17 @@ func ParseLiveLink(raw string) (link LiveLink, ok bool, err error) {
 	}
 	return LiveLink{Origin: strings.TrimRight(parsed.Scheme+"://"+parsed.Host+parsed.Path, "/"), Code: code}, true, nil
 }
+
+// A fragment that is only code=<digits> is safe to quote; anything else may hold a key.
+func liveLinkShown(raw string) string {
+	_, fragment, _ := strings.Cut(raw, "#")
+	if liveFragment.MatchString(fragment) {
+		return raw
+	}
+	return withoutFragment(raw)
+}
+
+var liveFragment = regexp.MustCompile(`^code=[0-9 -]{0,16}$`)
 
 func (c *Client) pipeRequest(ctx context.Context, method, path string, headers map[string]string, body io.Reader) (*http.Response, error) {
 	req, err := c.newRequest(ctx, method, c.baseURL+path, body)

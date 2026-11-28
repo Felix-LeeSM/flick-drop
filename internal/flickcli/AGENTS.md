@@ -20,7 +20,8 @@ send/open flows. `cmd/flick` parses flags and calls into here.
   `internal/flickcli/link.go:parseLinkURL` is the one scheme and host check for
   share, live, and request links; it accepts only `https://` and `http://`, and
   its errors quote a share or request link without its `#` fragment because
-  that fragment holds a decryption key.
+  that fragment holds a decryption key; a live link is quoted whole only when
+  its fragment is just `code=<digits>` (`internal/flickcli/pipe.go:liveLinkShown`).
 - `requestlink.go`: parsing and building request-link URLs
   (`/r/{id}#submit=…&fp=…`, `/r/{id}/receive#receive=…&key=…`), twins of
   `web/src/lib/state/request-links.ts`.

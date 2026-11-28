@@ -148,6 +148,10 @@ func TestLinkSchemeErrorsNameTheFixAndHideTheFragment(t *testing.T) {
 		{"live with ftp", "live", "ftp://flick.example/#code=305817", []string{"ftp://", "https://"}},
 		{"submission without scheme", "submission", "flick.example/r/req1#submit=" + key + "&fp=x", []string{"no scheme", "https://flick.example/r/req1"}},
 		{"retrieval with ftp", "retrieval", "ftp://flick.example/r/req1/receive#receive=tok&key=" + key, []string{"ftp://", "https://"}},
+		{"scheme only inside the query", "share", "flick.example/s/abc?next=https://x#key=" + key, []string{"no scheme"}},
+		{"share with a bad escape", "share", "https://flick.example/s/abc%zz#key=" + key, []string{"not a valid URL"}},
+		{"request link given to open", "share", "https://flick.example/r/req1#submit=" + key + "&fp=x", []string{"/s/<id>"}},
+		{"live code after a key", "live", "ftp://flick.example/s/abc#key=" + key + "#code=305817", []string{"ftp://"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := parsers[tc.parser](tc.raw)
