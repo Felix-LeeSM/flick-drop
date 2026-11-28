@@ -25,8 +25,9 @@ const (
 )
 
 type Client struct {
-	baseURL string
-	http    *http.Client
+	baseURL   string
+	http      *http.Client
+	userAgent string
 }
 
 func NewClient(baseURL string, httpClient *http.Client) *Client {
@@ -38,6 +39,20 @@ func NewClient(baseURL string, httpClient *http.Client) *Client {
 }
 
 func (c *Client) BaseURL() string { return c.baseURL }
+
+// SetUserAgent names the client on every request; the relay shows it as the device label.
+func (c *Client) SetUserAgent(userAgent string) { c.userAgent = userAgent }
+
+func (c *Client) newRequest(ctx context.Context, method, target string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		return nil, err
+	}
+	if c.userAgent != "" {
+		req.Header.Set("User-Agent", c.userAgent)
+	}
+	return req, nil
+}
 
 type APIError struct {
 	Code    string
@@ -252,7 +267,7 @@ func (c *Client) FinalizeSecret(ctx context.Context, id string) error {
 
 // Content-Length is part of the signature, so every signed header is echoed verbatim.
 func (c *Client) Upload(ctx context.Context, upload PresignedUpload, body io.Reader, size int64) error {
-	req, err := http.NewRequestWithContext(ctx, upload.Method, upload.URL, body)
+	req, err := c.newRequest(ctx, upload.Method, upload.URL, body)
 	if err != nil {
 		return fmt.Errorf("build upload request: %w", err)
 	}
@@ -306,7 +321,7 @@ func (c *Client) send(ctx context.Context, method, path string, body any) (*http
 		reader = bytes.NewReader(encoded)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
+	req, err := c.newRequest(ctx, method, c.baseURL+path, reader)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
@@ -522,7 +537,7 @@ func (c *Client) sendBearer(ctx context.Context, method, path, token string, bod
 		}
 		reader = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
+	req, err := c.newRequest(ctx, method, c.baseURL+path, reader)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}

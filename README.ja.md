@@ -67,7 +67,7 @@ go install github.com/Felix-LeeSM/flick-drop/cmd/flick@latest
 
 ```bash
 # 接続先のFlickインスタンスを指定（以下はデモ環境。セルフホスト時は自分のオリジンに変更）
-export FLICK_URL=https://flick.makana.cc
+export FLICK_SERVER=flick.makana.cc   # スキームを省くと https:// で接続します
 
 # パスワードなしで送信（鍵は #key=... に含まれる）
 flick send "sk-live-example"
@@ -96,8 +96,9 @@ flick receive - < retrieval-link.txt
 
 # 近くのデバイスへリアルタイム転送: サーバーには何も保存されず、受取人が声に出して
 # 読む3桁の番号で確認します（エージェント: -confirm auto または -confirm <nnn>）
-flick live "wifi password"
-flick join 305817
+flick send -live "wifi password"
+# 受取人は表示された https://.../#code=305817 のリンクをブラウザで開くか、ターミナルで実行します:
+flick open https://flick.makana.cc/#code=305817   # または単に: flick open 305817
 ```
 
 `-reveal`を渡すまで、復号された値がstdoutに出ることはありません。ターミナルのスクロールバックやエージェント・CIのログに秘密が残らないよう、代わりに保存先のファイルパスを報告し、`flick open -json`は`-reveal`と併用しない限りシークレットフィールドの値を除いた構造だけを出力します。

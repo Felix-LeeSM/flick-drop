@@ -46,7 +46,7 @@ flick() {
 }
 
 send_secret() {
-	flick send -url "$base_url" -ttl "$ttl" "$@" >"$work/link" 2>"$work/send.err" || {
+	flick send -server "$base_url" -ttl "$ttl" "$@" >"$work/link" 2>"$work/send.err" || {
 		log "send failed: $(redact "$work/send.err")"
 		return 1
 	}

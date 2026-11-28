@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -27,16 +28,17 @@ var version string
 // Matches DEFAULT_API_BASE_URL in web/src/lib/api/secrets.ts.
 const defaultAPIURL = "http://localhost:8080"
 
+const serverUsage = "Flick server URL; a bare host gets https:// (default: $FLICK_SERVER, else " + defaultAPIURL + ")"
+
 const usage = `flick — one-time encrypted secret links
 
 Usage:
   flick send [flags] [text]           Create a secret and print its share link
-  flick open [flags] <link|id>        Open a secret once and save it to a file
+  flick send -live [flags] [text]     Stream a secret to a nearby device by code
+  flick open [flags] <link|id|code>   Open a secret or a live transfer once
   flick request [flags]               Create a one-time request link pair
   flick submit [flags] <link> [text]  Send a secret into a request link
   flick receive [flags] <link|->      Retrieve the reply to a request link
-  flick live [flags] [text]           Stream a secret to a nearby device by code
-  flick join [flags] <code>           Receive a live transfer by its 6-digit code
   flick version                       Print the client version
 
 Run "flick <command> -h" for the flags of a command.
@@ -44,6 +46,10 @@ Run "flick <command> -h" for the flags of a command.
 Flags may go before or after the text or the link, in any order:
   flick send -ttl 24h "db password"
   flick send "db password" -ttl 24h
+
+Point every command at your server once, or per command with -server:
+  export FLICK_SERVER=flick.example
+A bare host means https://; write http:// explicitly for a plain-HTTP server.
 
 Run "flick send" with nothing to send and it asks for the secret, its lifetime,
 and whether to protect it with a passphrase, one at a time.
@@ -58,9 +64,11 @@ link holds the only key, so pipe it instead of leaving it in shell history:
   flick receive - < retrieval-link.txt
 
 A live transfer streams a secret to a nearby device without storing it; the
-receiver confirms themselves with a 3-digit number read out loud:
-  flick live "wifi password"
-  flick join 305817
+receiver opens the printed code in a browser or a terminal and confirms
+themselves with a 3-digit number read out loud:
+  flick send -live "wifi password"
+  flick open 305817
+  flick open https://flick.example/#code=305817
 Without a terminal, say how to confirm the receiver ("-confirm auto" takes the
 first device, "-confirm 482" waits for that number).
 
@@ -74,8 +82,12 @@ Text that begins with a dash needs "--" first, or it is read as a flag:
   flick send -- -----BEGIN...
 
 Environment:
-  FLICK_URL           Default deployment URL (overridden by -url)
+  FLICK_SERVER        Default server URL (overridden by -server)
+  FLICK_URL           Older name of FLICK_SERVER, read when FLICK_SERVER is unset
   FLICK_PASSPHRASE    Passphrase for non-interactive use, instead of a prompt
+
+Older names that still work: "flick live" is "flick send -live", "flick join"
+is "flick open <code>", and -url is -server.
 `
 
 func main() {
@@ -113,8 +125,10 @@ func run(args []string) error {
 	case "receive":
 		return runReceive(ctx, args[1:])
 	case "live":
-		return runLive(ctx, args[1:])
+		fmt.Fprintln(os.Stderr, `flick: "flick live" is now "flick send -live"`)
+		return runSend(ctx, append([]string{"-live"}, args[1:]...))
 	case "join":
+		fmt.Fprintln(os.Stderr, `flick: "flick join" is now "flick open"`)
 		return runJoin(ctx, args[1:])
 	case "version":
 		return printLine(clientVersion())
@@ -136,18 +150,46 @@ func runSend(ctx context.Context, args []string) error {
 		"Protect the secret with a passphrase the recipient must type (otherwise the key travels in the link)")
 	ttl := flags.Duration("ttl", flickcli.DefaultTTL,
 		fmt.Sprintf("Lifetime before the secret expires (%s to %s)", flickcli.MinTTL, flickcli.MaxTTL))
-	apiURL := flags.String("url", defaultURL(), "Flick deployment URL")
+	serverFlag := addServerFlag(flags, serverUsage)
 	shareURL := flags.String("share-url", "",
-		"Origin to render the share link with, when it differs from -url (a split dev stack)")
-	asJSON := flags.Bool("json", false, "Print the result as JSON")
+		"Origin to render the share link with, when it differs from -server (a split dev stack)")
+	live := flags.Bool("live", false,
+		"Stream the secret to a nearby device by a 6-digit code instead of creating a link; nothing is stored")
+	confirm := flags.String("confirm", "",
+		`With -live, how to confirm the receiver: "auto" sends to the first waiting device, a 3-digit number waits for it; the default asks on a terminal`)
+	asJSON := flags.Bool("json", false,
+		"Print the result as JSON; with -live the 6-digit code is written to stderr as soon as the room exists")
 	if err := flags.Parse(hoistFlags(flags, args)); err != nil {
 		return err
+	}
+	server, err := serverFlag.orDefault()
+	if err != nil {
+		return err
+	}
+
+	if *live {
+		// A live transfer is never stored, so nothing a stored link needs applies to it.
+		for _, name := range []string{"ttl", "passphrase", "share-url"} {
+			if flagGiven(flags, name) {
+				return fmt.Errorf("-%s applies to a stored link, not to -live: a live transfer is never stored", name)
+			}
+		}
+		return sendLive(ctx, newClient(server), liveSendInput{
+			filePath:       *filePath,
+			credentialPath: *credentialPath,
+			confirm:        *confirm,
+			args:           flags.Args(),
+			asJSON:         *asJSON,
+		})
+	}
+	if flagGiven(flags, "confirm") {
+		return errors.New("-confirm applies only to -live")
 	}
 
 	opts := flickcli.SendOptions{TTL: *ttl, ShareOrigin: *shareURL}
 	wantPassphrase := *askPassphrase
 
-	client := flickcli.NewClient(*apiURL, nil)
+	client := newClient(server)
 	limits := client.Config(ctx)
 
 	switch {
@@ -236,42 +278,50 @@ func runSend(ctx context.Context, args []string) error {
 
 func runOpen(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("flick open", flag.ContinueOnError)
-	output := flags.String("output", "", "Write the payload to this exact path")
-	outputDir := flags.String("output-dir", ".", "Directory to save the payload into")
-	reveal := flags.Bool("reveal", false,
-		"Print the payload to stdout instead of saving it (text byte-exact; a credential as label: value lines; a file secret is always saved to disk)")
-	asJSON := flags.Bool("json", false, "Print the result as JSON (values only together with -reveal)")
-	apiURL := flags.String("url", "", "Flick deployment URL (default: taken from the link)")
+	opened := addOpenFlags(flags)
 	if err := flags.Parse(hoistFlags(flags, args)); err != nil {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return errors.New("give exactly one share link or secret ID")
+		return errors.New("give exactly one share link, secret ID, or 6-digit live transfer code")
 	}
-	if *reveal && *output != "" {
-		return errors.New("choose one destination: -reveal for stdout or -output for a file")
+	if err := opened.checkDestination(); err != nil {
+		return err
+	}
+	server, err := opened.server.given()
+	if err != nil {
+		return err
+	}
+
+	// A secret ID is 128 bits of base62 or base64url, never six digits, so a code is unambiguous.
+	live, isLive, err := flickcli.ParseLiveLink(flags.Arg(0))
+	if err != nil {
+		return err
+	}
+	if isLive {
+		return joinLive(ctx, live, server, opened)
 	}
 
 	link, err := flickcli.ParseShareLink(flags.Arg(0))
 	if err != nil {
 		return err
 	}
-
-	base := *apiURL
-	if base == "" {
+	if server == "" {
 		// A deployed Flick serves /api and /s on one origin (deploy/base/ingress.yaml).
-		base = link.Origin
+		server = link.Origin
 	}
-	if base == "" {
-		base = defaultURL()
+	if server == "" {
+		if server, err = defaultServer(); err != nil {
+			return err
+		}
 	}
 
-	result, err := flickcli.Open(ctx, flickcli.NewClient(base, nil), flickcli.OpenOptions{
+	result, err := flickcli.Open(ctx, newClient(server), flickcli.OpenOptions{
 		Link:       link,
 		Passphrase: readExistingPassphrase,
-		OutputPath: *output,
-		OutputDir:  *outputDir,
-		Reveal:     *reveal,
+		OutputPath: *opened.output,
+		OutputDir:  *opened.outputDir,
+		Reveal:     *opened.reveal,
 	})
 	if errors.Is(err, flickcli.ErrWriteAfterConsume) {
 		return rescue(result, err)
@@ -280,7 +330,36 @@ func runOpen(ctx context.Context, args []string) error {
 		return err
 	}
 
-	return finishOpened(result, *reveal, *asJSON, nil)
+	return finishOpened(result, *opened.reveal, *opened.asJSON, nil)
+}
+
+// openFlags are the destination and server flags of every command that opens
+// a payload: flick open on either path, and the flick join alias.
+type openFlags struct {
+	output    *string
+	outputDir *string
+	reveal    *bool
+	asJSON    *bool
+	server    serverFlag
+}
+
+func addOpenFlags(flags *flag.FlagSet) openFlags {
+	return openFlags{
+		output:    flags.String("output", "", "Write the payload to this exact path"),
+		outputDir: flags.String("output-dir", ".", "Directory to save the payload into"),
+		reveal: flags.Bool("reveal", false,
+			"Print the payload to stdout instead of saving it (text byte-exact; a credential as label: value lines; a file secret is always saved to disk)"),
+		asJSON: flags.Bool("json", false, "Print the result as JSON (values only together with -reveal)"),
+		server: addServerFlag(flags,
+			"Flick server URL; a bare host gets https:// (default: the link's origin, else $FLICK_SERVER, else "+defaultAPIURL+")"),
+	}
+}
+
+func (o openFlags) checkDestination() error {
+	if *o.reveal && *o.output != "" {
+		return errors.New("choose one destination: -reveal for stdout or -output for a file")
+	}
+	return nil
 }
 
 // finishOpened reports an opened payload and rescues a value whose stdout write
@@ -346,9 +425,9 @@ func runRequest(ctx context.Context, args []string) error {
 	ttl := flags.Duration("ttl", flickcli.DefaultTTL,
 		fmt.Sprintf("Lifetime before the request expires (%s to %s)", flickcli.MinTTL, flickcli.MaxTTL))
 	note := flags.String("note", "", "Note shown to the person opening your request link (at most 1024 bytes)")
-	apiURL := flags.String("url", defaultURL(), "Flick deployment URL")
+	serverFlag := addServerFlag(flags, serverUsage)
 	shareURL := flags.String("share-url", "",
-		"Origin to render the links with, when it differs from -url (a split dev stack)")
+		"Origin to render the links with, when it differs from -server (a split dev stack)")
 	asJSON := flags.Bool("json", false, "Print the result as JSON")
 	if err := flags.Parse(hoistFlags(flags, args)); err != nil {
 		return err
@@ -356,8 +435,12 @@ func runRequest(ctx context.Context, args []string) error {
 	if flags.NArg() > 0 {
 		return errors.New("flick request takes no arguments, only flags")
 	}
+	server, err := serverFlag.orDefault()
+	if err != nil {
+		return err
+	}
 
-	result, err := flickcli.CreateRequest(ctx, flickcli.NewClient(*apiURL, nil), flickcli.RequestOptions{
+	result, err := flickcli.CreateRequest(ctx, newClient(server), flickcli.RequestOptions{
 		TTL:         *ttl,
 		Note:        *note,
 		ShareOrigin: *shareURL,
@@ -400,7 +483,7 @@ func runSubmit(ctx context.Context, args []string) error {
 	filePath := flags.String("file", "", "Encrypt and send this file instead of text")
 	credentialPath := flags.String("credential", "",
 		`Send this credential JSON file instead of text (FLCR1 prefix optional; "-" reads stdin)`)
-	apiURL := flags.String("url", "", "Flick deployment URL (default: taken from the link)")
+	serverFlag := addServerFlag(flags, "Flick server URL; a bare host gets https:// (default: taken from the link)")
 	asJSON := flags.Bool("json", false, "Print the result as JSON")
 	if err := flags.Parse(hoistFlags(flags, args)); err != nil {
 		return err
@@ -416,7 +499,10 @@ func runSubmit(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	base := *apiURL
+	base, err := serverFlag.given()
+	if err != nil {
+		return err
+	}
 	if base == "" {
 		base = link.Origin
 	}
@@ -459,7 +545,7 @@ func runSubmit(ctx context.Context, args []string) error {
 		opts.Text = text
 	}
 
-	result, err := flickcli.SubmitToRequest(ctx, flickcli.NewClient(base, nil), opts)
+	result, err := flickcli.SubmitToRequest(ctx, newClient(base), opts)
 	if err != nil {
 		return err
 	}
@@ -490,7 +576,7 @@ func runReceive(ctx context.Context, args []string) error {
 	reveal := flags.Bool("reveal", false,
 		"Print the reply to stdout instead of saving it (text byte-exact; a credential as label: value lines; a file reply is always saved to disk)")
 	asJSON := flags.Bool("json", false, "Print the result as JSON (values only together with -reveal)")
-	apiURL := flags.String("url", "", "Flick deployment URL (default: taken from the link)")
+	serverFlag := addServerFlag(flags, "Flick server URL; a bare host gets https:// (default: taken from the link)")
 	if err := flags.Parse(hoistFlags(flags, args)); err != nil {
 		return err
 	}
@@ -520,12 +606,15 @@ func runReceive(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	base := *apiURL
+	base, err := serverFlag.given()
+	if err != nil {
+		return err
+	}
 	if base == "" {
 		base = link.Origin
 	}
 
-	result, err := flickcli.ReceiveRequest(ctx, flickcli.NewClient(base, nil), flickcli.ReceiveOptions{
+	result, err := flickcli.ReceiveRequest(ctx, newClient(base), flickcli.ReceiveOptions{
 		Link:       link,
 		OutputPath: *output,
 		OutputDir:  *outputDir,
@@ -864,11 +953,72 @@ func takesNoValue(flags *flag.FlagSet, name string) bool {
 	return ok && asBool.IsBoolFlag()
 }
 
-func defaultURL() string {
-	if fromEnv := os.Getenv("FLICK_URL"); fromEnv != "" {
-		return fromEnv
+// serverFlag is -server and its pre-0.4 name -url, which scripts written for cli/v0.3.0 still pass.
+type serverFlag struct {
+	server *string
+	alias  *string
+}
+
+func addServerFlag(flags *flag.FlagSet, usage string) serverFlag {
+	return serverFlag{
+		server: flags.String("server", "", usage),
+		alias:  flags.String("url", "", "Older name of -server"),
 	}
-	return defaultAPIURL
+}
+
+// given is the server the command line named, normalized, or "" when it named none.
+func (f serverFlag) given() (string, error) {
+	switch {
+	case *f.server != "" && *f.alias != "":
+		return "", errors.New("pass -server or its older name -url, not both")
+	case *f.server != "":
+		return normalizeServer(*f.server)
+	case *f.alias != "":
+		return normalizeServer(*f.alias)
+	default:
+		return "", nil
+	}
+}
+
+func (f serverFlag) orDefault() (string, error) {
+	server, err := f.given()
+	if err != nil || server != "" {
+		return server, err
+	}
+	return defaultServer()
+}
+
+// FLICK_URL is the cli/v0.3.0 name, read only when FLICK_SERVER is unset.
+func defaultServer() (string, error) {
+	for _, name := range []string{"FLICK_SERVER", "FLICK_URL"} {
+		if fromEnv := os.Getenv(name); fromEnv != "" {
+			server, err := normalizeServer(fromEnv)
+			if err != nil {
+				return "", fmt.Errorf("%s: %w", name, err)
+			}
+			return server, nil
+		}
+	}
+	return defaultAPIURL, nil
+}
+
+// A bare host means https://, so a typed "flick.example" never sends a secret over plain HTTP.
+func normalizeServer(raw string) (string, error) {
+	server := strings.TrimSpace(raw)
+	if !strings.Contains(server, "://") {
+		server = "https://" + server
+	}
+	parsed, err := url.Parse(server)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return "", fmt.Errorf("%q is not a server URL like https://flick.example", raw)
+	}
+	return strings.TrimRight(server, "/"), nil
+}
+
+func newClient(server string) *flickcli.Client {
+	client := flickcli.NewClient(server, nil)
+	client.SetUserAgent("flick-cli/" + clientVersion())
+	return client
 }
 
 // The full path is local context the sender may not want to disclose.
@@ -890,26 +1040,22 @@ func clientVersion() string {
 	return "unknown"
 }
 
-func runLive(ctx context.Context, args []string) error {
-	flags := flag.NewFlagSet("flick live", flag.ContinueOnError)
-	filePath := flags.String("file", "", "Encrypt and send this file instead of text")
-	credentialPath := flags.String("credential", "",
-		`Send this credential JSON file instead of text (FLCR1 prefix optional; "-" reads stdin)`)
-	confirm := flags.String("confirm", "",
-		`How to confirm the receiver: "auto" sends to the first waiting device, a 3-digit number waits for it; the default asks on a terminal`)
-	apiURL := flags.String("url", defaultURL(), "Flick deployment URL")
-	asJSON := flags.Bool("json", false,
-		"Print the result as JSON; the 6-digit code is written to stderr as soon as the room exists")
-	if err := flags.Parse(hoistFlags(flags, args)); err != nil {
-		return err
-	}
+// liveSendInput is what flick send -live read from its command line.
+type liveSendInput struct {
+	filePath       string
+	credentialPath string
+	confirm        string
+	args           []string
+	asJSON         bool
+}
 
+func sendLive(ctx context.Context, client *flickcli.Client, input liveSendInput) error {
 	opts := flickcli.LiveSendOptions{}
 	var pick func(pending []flickcli.PipePending) (flickcli.LiveDecision, error)
 	switch {
-	case *confirm == "auto":
-	case pipeConfirmArg(*confirm) != "":
-		want := pipeConfirmArg(*confirm)
+	case input.confirm == "auto":
+	case pipeConfirmArg(input.confirm) != "":
+		want := pipeConfirmArg(input.confirm)
 		pick = func(pending []flickcli.PipePending) (flickcli.LiveDecision, error) {
 			for _, conn := range pending {
 				if conn.VerifyCode == want {
@@ -918,7 +1064,7 @@ func runLive(ctx context.Context, args []string) error {
 			}
 			return flickcli.LiveDecision{Action: "wait"}, nil
 		}
-	case *confirm == "":
+	case input.confirm == "":
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return errors.New(
 				"no terminal to confirm the receiver; pass -confirm auto, or -confirm with the 3-digit number the receiver reads out")
@@ -927,35 +1073,37 @@ func runLive(ctx context.Context, args []string) error {
 			return promptLivePick(ctx, pending)
 		}
 	default:
-		return fmt.Errorf("-confirm must be \"auto\" or a 3-digit number, not %q", *confirm)
+		return fmt.Errorf("-confirm must be \"auto\" or a 3-digit number, not %q", input.confirm)
 	}
 
 	switch {
-	case *filePath != "":
-		if flags.NArg() > 0 {
+	case input.filePath != "":
+		if len(input.args) > 0 {
 			return errors.New("send a file or text, not both")
 		}
-		if *credentialPath != "" {
+		if input.credentialPath != "" {
 			return errors.New("send a file or a credential, not both")
 		}
-		file, err := os.Open(*filePath)
+		file, err := os.Open(input.filePath)
 		if err != nil {
 			return err
 		}
 		defer file.Close()
 		opts.File = file
-		opts.FileName = fileNameOf(*filePath)
-	case *credentialPath != "":
-		if flags.NArg() > 0 {
+		opts.FileName = fileNameOf(input.filePath)
+	case input.credentialPath != "":
+		if len(input.args) > 0 {
 			return errors.New("send a credential or text, not both")
 		}
-		data, err := readInput(*credentialPath)
+		data, err := readInput(input.credentialPath)
 		if err != nil {
 			return err
 		}
 		opts.Credential = string(data)
-	case flags.NArg() == 1:
-		opts.Text = flags.Arg(0)
+	case len(input.args) == 1:
+		opts.Text = input.args[0]
+	case len(input.args) > 1:
+		return errors.New("give the text as one argument, or pipe it on stdin")
 	case !term.IsTerminal(int(os.Stdin.Fd())):
 		text, err := readText(nil, 0)
 		if err != nil {
@@ -971,27 +1119,33 @@ func runLive(ctx context.Context, args []string) error {
 	}
 	opts.Pick = pick
 	opts.Started = func(session flickcli.PipeSession) error {
-		if *asJSON {
+		// Twin of the web's /#code= link (web/src/lib/components/SiteHeader.svelte), which opens its Enter Code dialog.
+		receiveURL := client.BaseURL() + "/#code=" + session.Code
+		if input.asJSON {
 			// The code is needed before the transfer ends, so it goes to stderr and stdout stays one JSON object.
-			fmt.Fprintf(os.Stderr, "Live transfer code: %s (expires in %d seconds)\n", session.Code, session.ExpiresIn)
+			fmt.Fprintf(os.Stderr, "Live transfer code: %s (expires in %d seconds). Receive it at %s\n",
+				session.Code, session.ExpiresIn, receiveURL)
 			return nil
 		}
 		if err := printLine(session.Code); err != nil {
 			return fmt.Errorf("the live code could not be written to stdout, so nothing was sent: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "The recipient runs: flick join %s — the code expires in %d seconds.\n", session.Code, session.ExpiresIn)
-		fmt.Fprintln(os.Stderr, "Waiting for a device. Nothing is stored on the server.")
+		fmt.Fprintln(os.Stderr, "Receive it with either:")
+		fmt.Fprintf(os.Stderr, "  Browser   %s\n", receiveURL)
+		fmt.Fprintf(os.Stderr, "  Terminal  flick open %s\n", receiveURL)
+		fmt.Fprintf(os.Stderr, "The code expires in %d seconds. Nothing is stored on the server.\n", session.ExpiresIn)
+		fmt.Fprintln(os.Stderr, "Waiting for a device...")
 		return nil
 	}
 
-	result, err := flickcli.LiveSend(ctx, flickcli.NewClient(*apiURL, nil), opts)
+	result, err := flickcli.LiveSend(ctx, client, opts)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "Cancelled. The code no longer works.")
 		}
 		return err
 	}
-	if *asJSON {
+	if input.asJSON {
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{
 			"code":              result.Code,
 			"bytes_transferred": result.BytesTransferred,
@@ -1067,33 +1221,53 @@ func pipeConfirmArg(value string) string {
 	return ""
 }
 
+// runJoin is the cli/v0.3.0 name of flick open <code>; unlike flick open it takes only a live code.
 func runJoin(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("flick join", flag.ContinueOnError)
-	output := flags.String("output", "", "Write the payload to this exact path")
-	outputDir := flags.String("output-dir", ".", "Directory to save the payload into")
-	reveal := flags.Bool("reveal", false,
-		"Print the payload to stdout instead of saving it (text byte-exact; a credential as label: value lines; a file secret is always saved to disk)")
-	asJSON := flags.Bool("json", false, "Print the result as JSON (values only together with -reveal)")
-	apiURL := flags.String("url", defaultURL(), "Flick deployment URL")
+	opened := addOpenFlags(flags)
 	if err := flags.Parse(hoistFlags(flags, args)); err != nil {
 		return err
 	}
 	if flags.NArg() != 1 {
 		return errors.New("give exactly one 6-digit live transfer code")
 	}
-	if *reveal && *output != "" {
-		return errors.New("choose one destination: -reveal for stdout or -output for a file")
+	if err := opened.checkDestination(); err != nil {
+		return err
 	}
-	code, err := flickcli.NormalizePipeCode(flags.Arg(0))
+	server, err := opened.server.given()
 	if err != nil {
 		return err
 	}
+	live, isLive, err := flickcli.ParseLiveLink(flags.Arg(0))
+	if err != nil {
+		return err
+	}
+	if !isLive {
+		return errors.New("a live transfer code is six digits")
+	}
+	return joinLive(ctx, live, server, opened)
+}
 
-	result, err := flickcli.LiveJoin(ctx, flickcli.NewClient(*apiURL, nil), flickcli.LiveJoinOptions{
+// joinLive receives a live transfer; server is the -server value, else the
+// code link's origin, else the configured default.
+func joinLive(ctx context.Context, live flickcli.LiveLink, server string, opened openFlags) error {
+	if server == "" {
+		server = live.Origin
+	}
+	if server == "" {
+		var err error
+		if server, err = defaultServer(); err != nil {
+			return err
+		}
+	}
+	code := live.Code
+	reveal, asJSON := *opened.reveal, *opened.asJSON
+
+	result, err := flickcli.LiveJoin(ctx, newClient(server), flickcli.LiveJoinOptions{
 		Code:       code,
-		OutputPath: *output,
-		OutputDir:  *outputDir,
-		Reveal:     *reveal,
+		OutputPath: *opened.output,
+		OutputDir:  *opened.outputDir,
+		Reveal:     reveal,
 		Connected: func(verifyCode string, expiresIn int) error {
 			fmt.Fprintf(os.Stderr, "Read this to the sender: %s\n", verifyCode)
 			fmt.Fprintf(os.Stderr, "Waiting for the sender to send (expires in %d seconds)...\n", expiresIn)
@@ -1102,7 +1276,7 @@ func runJoin(ctx context.Context, args []string) error {
 	})
 	if errors.Is(err, flickcli.ErrOverInlineCap) {
 		fmt.Fprintln(os.Stderr, "flick: the live payload passed the inline text limit; it is secured below, but check the sender.")
-		return finishOpened(result, *reveal, *asJSON, map[string]any{"code": code, "over_inline_limit": true})
+		return finishOpened(result, reveal, asJSON, map[string]any{"code": code, "over_inline_limit": true})
 	}
 	if errors.Is(err, flickcli.ErrWriteAfterConsume) {
 		return rescue(result, err)
@@ -1114,7 +1288,7 @@ func runJoin(ctx context.Context, args []string) error {
 		return err
 	}
 
-	return finishOpened(result, *reveal, *asJSON, map[string]any{"code": code})
+	return finishOpened(result, reveal, asJSON, map[string]any{"code": code})
 }
 
 // reportOpenedResult is reportOpened for every command that opens a payload:

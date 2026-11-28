@@ -22,13 +22,25 @@ process, not a service. It has no config file, no database, and no telemetry.
 ## What belongs here
 
 - Flag and subcommand parsing (`flag`, not a CLI framework — the surface is
-  `send`, `open`, `request`, `submit`, `receive`, `live`, `join`, and
-  `version`).
-- Live-transfer commands (`cmd/flick/main.go` `runLive`, `runJoin`) confirm the
-  receiver by its 3-digit number: interactive on a terminal, `-confirm auto`
-  (first waiting row) or `-confirm <nnn>` (that number) for scripts, and a
-  refusal before `/init` when there is neither a terminal nor `-confirm`, so
-  no room is burned.
+  `send`, `open`, `request`, `submit`, `receive`, and `version`).
+- `flick live` and `flick join` are the cli/v0.3.0 names of `flick send -live`
+  and `flick open <code>`. `cmd/flick/main.go:run` keeps both working and
+  prints one stderr line naming the new form; the main usage text lists them
+  only once, at the bottom.
+- `flick send -live` (`cmd/flick/main.go:sendLive`) streams a live transfer
+  and refuses `-ttl`, `-passphrase`, and `-share-url`, which only a stored
+  link uses; `-confirm` without `-live` is refused too. The sender confirms
+  the receiver by its 3-digit number: interactive on a terminal,
+  `-confirm auto` (first waiting row) or `-confirm <nnn>` (that number) for
+  scripts, and a refusal before `/init` when there is neither a terminal nor
+  `-confirm`, so no room is burned. Its stdout is exactly the 6-digit code
+  line; stderr names the browser link `<server>/#code=<code>` and the
+  terminal command `flick open <server>/#code=<code>`.
+- `flick open` (`cmd/flick/main.go:runOpen`) takes a share link, a secret ID,
+  a 6-digit live code (`305817` or `305-817`), or a `<server>/#code=<code>`
+  link; `internal/flickcli/pipe.go:ParseLiveLink` decides, and a code goes to
+  `cmd/flick/main.go:joinLive`. A 128-bit secret ID is never six digits
+  (`docs/architecture/implementation-choices.md`), so the two never collide.
 - Terminal interaction: passphrase prompts, TTY detection, exit codes.
 - Rendering results for humans and for `-json`.
 
@@ -47,24 +59,38 @@ Encryption, HTTP calls, and share-link handling belong in
   `DEFAULT_API_BASE_URL` in `web/src/lib/api/secrets.ts`). Never hardcode a
   remote deployment host in source so third-party `go install` users do not
   accidentally send secrets to someone else's server. Operators and users set
-  `FLICK_URL` in their shell or pass `-url` (the public demo
+  `FLICK_SERVER` in their shell or pass `-server` (the public demo
   `https://flick.makana.cc/` in `README.md` is the only named domain exception).
+- `-url` and `FLICK_URL` are the cli/v0.3.0 names of `-server` and
+  `FLICK_SERVER` and keep working: `cmd/flick/main.go:defaultServer` reads
+  `FLICK_URL` only when `FLICK_SERVER` is unset, and
+  `cmd/flick/main.go:serverFlag.given` refuses `-server` and `-url` together.
+- `cmd/flick/main.go:normalizeServer` gives a value without a scheme
+  (`flick.example`, `flick.example:8443`) `https://`, so a typed host never
+  sends a secret over plain HTTP; `http://` must be written out.
+- `flick open`, `flick submit`, and `flick receive` take the server from the
+  link's origin when `-server` is absent, and that includes a
+  `<server>/#code=<code>` link.
+- `cmd/flick/main.go:newClient` sends `User-Agent: flick-cli/<version>`
+  (`cmd/flick/main.go:clientVersion`), which
+  `internal/httpapi/pipedevice.go:pipeDeviceLabel` shows the live sender as
+  `Flick CLI`.
 
 ## Input rules
 
 - **A passphrase is never a flag value.** Command arguments are visible to every
   process through `ps` and land in shell history. Read it from the terminal
   without echo, or from `FLICK_PASSPHRASE` for scripted use.
-- **Decrypted values never reach stdout by default.** `flick open`,
-  `flick receive`, and `flick join` save the payload to a reserved 0600 file
+- **Decrypted values never reach stdout by default.** `flick open` (share
+  links and live codes) and `flick receive` save the payload to a reserved 0600 file
   (`internal/flickcli/open.go:reserveAutoDestination`) and print only its
   path, so secrets stay out of terminal scrollback, pipes, and agent or CI
   logs. `-reveal` opts into stdout — byte-exact text bytes, formatted
   credential values — and is what makes `flick open -reveal <link> >
   secret.txt` write the secret. A file secret is always saved to disk, also
   under `-reveal`, because stdout cannot be reserved for a streamed file.
-  `cmd/flick/main.go:reportOpened` is the one renderer for all three
-  commands, and `cmd/flick/main.go:reportOpenedResult` is its `-json` form,
+  `cmd/flick/main.go:reportOpened` is the one renderer for every opened
+  payload, and `cmd/flick/main.go:reportOpenedResult` is its `-json` form,
   which keeps stdout to exactly one JSON object.
 - Under `-json` (`cmd/flick/main.go:reportOpenedResult`) stdout is exactly one
   object. A credential's `title`, `notes`, and non-secret field values are in
@@ -74,8 +100,8 @@ Encryption, HTTP calls, and share-link handling belong in
   (`internal/flickcli/credential.go:SummaryLines`) go to stderr.
 - A consumed text or credential payload whose write failed is rescued to a
   fresh 0600 file in the OS temp directory
-  (`cmd/flick/main.go:writeRescueFile`), never dropped. `flick open`,
-  `flick receive`, and `flick join` report an opened payload through
+  (`cmd/flick/main.go:writeRescueFile`), never dropped. `flick open` (share
+  links and live codes) and `flick receive` report an opened payload through
   `cmd/flick/main.go:finishOpened`, which calls `cmd/flick/main.go:rescue`
   when the error carries `internal/flickcli/open.go:ErrWriteAfterConsume`; a
   failed `-reveal` stdout write is marked that way too, because the consumed

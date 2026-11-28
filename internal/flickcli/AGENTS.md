@@ -13,6 +13,9 @@ send/open flows. `cmd/flick` parses flags and calls into here.
 ## What lives here
 
 - `client.go`: HTTP client for the public contract in `contracts/openapi.yaml`.
+  `internal/flickcli/client.go:Client.SetUserAgent` names the client on every
+  request it builds (`internal/flickcli/client.go:newRequest`); `cmd/flick`
+  sets `flick-cli/<version>`.
 - `link.go`: parsing and building share URLs, including the fragment key.
 - `requestlink.go`: parsing and building request-link URLs
   (`/r/{id}#submit=…&fp=…`, `/r/{id}/receive#receive=…&key=…`), twins of
@@ -32,7 +35,10 @@ send/open flows. `cmd/flick` parses flags and calls into here.
   complete the transfer (`internal/flickcli/pipe.go:LiveSend`), and
   `LiveJoin` reserves its text destination before polling `/status` and
   takes it back unless the stream is decrypted
-  (`internal/flickcli/pipe.go:LiveJoin`); `internal/flickcli/pipe.go:pipeLongPoll`
+  (`internal/flickcli/pipe.go:LiveJoin`);
+  `internal/flickcli/pipe.go:ParseLiveLink` reads a bare 6-digit code or the
+  web's `<origin>/#code=<code>` link and leaves anything else to
+  `internal/flickcli/link.go:ParseShareLink`; `internal/flickcli/pipe.go:pipeLongPoll`
   retries one 5xx or dropped connection like `web/src/lib/crypto/pipe.ts`
   `fetchLongPoll`. `internal/flickcli/pipe.go:pipeRequest` never follows a
   redirect, so the pipe credentials stay on the configured origin.

@@ -731,6 +731,61 @@ func TestNormalizePipeCode(t *testing.T) {
 	}
 }
 
+func TestParseLiveLinkTakesABareCodeOrTheWebCodeLink(t *testing.T) {
+	withTimeout(t, time.Minute)
+	for raw, want := range map[string]LiveLink{
+		"305817":                                 {Code: "305817"},
+		"305-817":                                {Code: "305817"},
+		"https://flick.example/#code=305817":     {Origin: "https://flick.example", Code: "305817"},
+		"http://localhost:8080#code=305-817":     {Origin: "http://localhost:8080", Code: "305817"},
+		"https://flick.example/app/#code=305817": {Origin: "https://flick.example/app", Code: "305817"},
+	} {
+		got, ok, err := ParseLiveLink(raw)
+		if !ok || err != nil || got != want {
+			t.Errorf("ParseLiveLink(%q) = %+v, %v, %v; want %+v", raw, got, ok, err, want)
+		}
+	}
+	for _, raw := range []string{"abc123", "3058170", "https://flick.example/s/abc#key=x", "https://flick.example/"} {
+		if _, ok, err := ParseLiveLink(raw); ok || err != nil {
+			t.Errorf("ParseLiveLink(%q) = %v, %v; want it left for the share-link parser", raw, ok, err)
+		}
+	}
+	if _, ok, err := ParseLiveLink("https://flick.example/#code=12"); !ok || err == nil {
+		t.Errorf("a #code= link with a short code = %v, %v; want it claimed and rejected", ok, err)
+	}
+}
+
+// The relay labels a waiting device by its User-Agent, so the CLI must name itself.
+func TestClientSendsItsUserAgentOnEveryRequest(t *testing.T) {
+	withTimeout(t, time.Minute)
+	var mu sync.Mutex
+	var agents []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		agents = append(agents, r.Header.Get("User-Agent"))
+		mu.Unlock()
+		fmt.Fprint(w, `{"status":"waiting"}`)
+	}))
+	defer server.Close()
+	client := NewClient(server.URL, nil)
+	client.SetUserAgent("flick-cli/v9.9.9")
+
+	client.Config(context.Background())
+	_, _ = client.PipeStatus(context.Background(), "305817", "connection")
+	_, _ = client.RequestOwnerStatus(context.Background(), "request", "token")
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(agents) != 3 {
+		t.Fatalf("the server saw %d requests, want 3", len(agents))
+	}
+	for i, agent := range agents {
+		if agent != "flick-cli/v9.9.9" {
+			t.Errorf("request %d carried User-Agent %q", i, agent)
+		}
+	}
+}
+
 func TestLiveSendRefusesOverLimitTextBeforeCreatingARoom(t *testing.T) {
 	withTimeout(t, time.Minute)
 	fake := newFakeFlick(t)

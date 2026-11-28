@@ -71,7 +71,7 @@ expected="$work/expected.txt"
 printf 'live smoke payload\n' > "$expected"
 
 log "starting the sender"
-flick_in_background live -url "$base_url" -file "$expected" -confirm auto \
+flick_in_background send -live -server "$base_url" -file "$expected" -confirm auto \
 	>"$work/code" 2>"$work/live.err" &
 sender=$!
 
@@ -99,7 +99,7 @@ if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
 fi
 log "joining with the 6-digit code"
 
-if ! flick join -url "$base_url" -output "$work/received.txt" "$code" >/dev/null 2>"$work/join.err"; then
+if ! flick open -server "$base_url" -output "$work/received.txt" "$code" >/dev/null 2>"$work/join.err"; then
 	log "join failed"
 	redact "$work/join.err" >&2
 	exit 1
