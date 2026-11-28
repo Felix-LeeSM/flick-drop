@@ -44,6 +44,8 @@ export const manage = {
 	sendPassphraseSeparately:
 		'Send the passphrase separately. The recipient needs both the link and the passphrase.',
 	anyoneWithLink: 'Anyone with this full link can open it once. Share only with your recipient.',
+	terminalSummary: 'Open from a terminal',
+	terminalNote: 'The link stays in your shell history, but it stops working once opened.',
 	recipientLinkOnlyOriginal:
 		'The recipient link is shown only on the page where you created it. Use the copy you saved or create a new delivery.',
 	keepPrivate: 'Keep this management link private',

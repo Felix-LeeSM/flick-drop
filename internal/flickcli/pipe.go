@@ -46,8 +46,44 @@ func NormalizePipeCode(raw string) (string, error) {
 	return cleaned, nil
 }
 
+// LiveLink is a live-transfer code typed bare (305817, 305-817) or inside the
+// web's <origin>/#code=<code> link; Origin is empty for a bare code.
+type LiveLink struct {
+	Origin string
+	Code   string
+}
+
+// ParseLiveLink reports ok=false for input that is not a live-code form, so the
+// caller can read it as a share link instead; a 128-bit secret ID is never six digits.
+func ParseLiveLink(raw string) (link LiveLink, ok bool, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.Contains(trimmed, "://") {
+		code, err := NormalizePipeCode(trimmed)
+		if err != nil {
+			return LiveLink{}, false, nil
+		}
+		return LiveLink{Code: code}, true, nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return LiveLink{}, false, nil
+	}
+	fragment, isLive := strings.CutPrefix(parsed.Fragment, "code=")
+	if !isLive {
+		return LiveLink{}, false, nil
+	}
+	if parsed.Host == "" {
+		return LiveLink{}, true, fmt.Errorf("live transfer link %q has no host", raw)
+	}
+	code, err := NormalizePipeCode(fragment)
+	if err != nil {
+		return LiveLink{}, true, err
+	}
+	return LiveLink{Origin: strings.TrimRight(parsed.Scheme+"://"+parsed.Host+parsed.Path, "/"), Code: code}, true, nil
+}
+
 func (c *Client) pipeRequest(ctx context.Context, method, path string, headers map[string]string, body io.Reader) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	req, err := c.newRequest(ctx, method, c.baseURL+path, body)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
@@ -63,9 +99,9 @@ func (c *Client) pipeRequest(ctx context.Context, method, path string, headers m
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		defer resp.Body.Close()
-		// Otherwise an http:// -url behind an https upgrade reads as a relay failure.
+		// Otherwise an http:// -server behind an https upgrade reads as a relay failure.
 		return nil, &APIError{Code: "redirect_refused", Status: resp.StatusCode, Message: fmt.Sprintf(
-			"%s answered with a redirect, which a live transfer request never follows; pass the final origin as -url", c.baseURL)}
+			"%s answered with a redirect, which a live transfer request never follows; pass the final origin as -server", c.baseURL)}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()

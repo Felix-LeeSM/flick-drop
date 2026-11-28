@@ -311,6 +311,40 @@ for (const outcome of ['waiting', 'accepted']) {
 	});
 }
 
+for (const viewport of [
+	{ width: 360, fontSize: '100%' },
+	{ width: 320, fontSize: '150%' }
+]) {
+	test(`submit page offers a flick submit command that quotes this link, keeps the secret out of argv, and fits ${viewport.width}px at ${viewport.fontSize} text`, async () => {
+		const context = await browser.newContext({ viewport: { width: viewport.width, height: 740 } });
+		try {
+			await fixture().attach(context);
+			const page = await context.newPage();
+			await page.goto(`${baseUrl}${submitPath}`);
+			await page.getByLabel('Message', { exact: true }).waitFor();
+			await page.evaluate((size) => {
+				document.documentElement.style.fontSize = size;
+			}, viewport.fontSize);
+			await page.getByText('Send from a terminal', { exact: true }).click();
+			const command = await page.locator('#submit-terminal-command').textContent();
+			assert.equal(
+				command,
+				`flick submit '${new URL(baseUrl).origin}${submitPath}' -file secret.txt`
+			);
+			assert.equal(command.includes(receiveToken), false);
+			assert.equal(command.includes(vectors.identity), false);
+			await page.getByRole('button', { name: 'Copy terminal command', exact: true }).click();
+			assert.deepEqual(await page.evaluate(() => window.copies), [command]);
+			assert.equal(
+				await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+				true
+			);
+		} finally {
+			await context.close();
+		}
+	});
+}
+
 test('credential templates submit as FLCR1 text and open in the credential view', async () => {
 	// en-US pins the thousands separator in the "1,024 bytes" limit message.
 	const senderContext = await browser.newContext({
@@ -671,6 +705,11 @@ test('encrypted request note stays out of API and retrieval links, wraps at 360p
 			await sender.goto(submitLink);
 			const noteRegion = sender.getByRole('region', { name: 'Note from requester', exact: true });
 			await noteRegion.waitFor({ state: 'visible' });
+			await sender.getByText('Send from a terminal', { exact: true }).click();
+			assert.equal(
+				await sender.locator('#submit-terminal-command').textContent(),
+				`flick submit '${submitLink}' -file secret.txt`
+			);
 			assert.equal((await noteRegion.textContent())?.includes(unbrokenNote), true);
 			assert.equal(
 				await sender.evaluate(() => document.documentElement.scrollWidth <= innerWidth),

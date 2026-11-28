@@ -63,11 +63,13 @@ let { repo }: { repo: string } = $props();
 	<li><code>docs/architecture/security-model.md</code>: the full threat model, including what is out of scope.</li>
 	<li><code>cmd/flick</code>: the command-line client, which encrypts the same way as the browser.</li>
 </ul>
-<p>The command-line client sends and opens deliveries from a terminal:</p>
+<p>The command-line client sends and opens deliveries from a terminal. <code>flick open</code> takes a share link, a 6-digit live transfer code, or a <code>https://…/#code=…</code> address:</p>
 <pre><code>go install github.com/Felix-LeeSM/flick-drop/cmd/flick@latest
 flick send -ttl 1h -file report.pdf
-flick open 'https://flick.example/s/…#key=…'</code></pre>
-<p>Release builds for macOS, Linux, and Windows are attached to each <code>cli/v*</code> release with a <code>SHA256SUMS</code> file. Set <code>FLICK_URL</code> to the instance you use.</p>
+flick open 'https://flick.example/s/…#key=…'
+flick send -live "wifi password"
+flick open 305817</code></pre>
+<p>Release builds for macOS, Linux, and Windows are attached to each <code>cli/v*</code> release with a <code>SHA256SUMS</code> file. A link names its own server; for a code, set <code>FLICK_SERVER</code> or pass <code>-server</code> with the instance you use.</p>
 
 <h2 id="self-host">{t().guides.sections.selfHost}</h2>
 <p>Flick is built to run on a small machine you control. A deployment has a web front end (nginx serving the built SvelteKit app), the Go API, the Go cleanup worker, NATS JetStream, and PostgreSQL 17. Valkey is optional, but live transfer needs it. An S3-compatible bucket is optional too; without one, files are limited to the 1 MiB that fits in the database.</p>

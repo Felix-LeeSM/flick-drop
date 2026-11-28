@@ -46,6 +46,8 @@ export const manage: typeof source = {
 		'비밀번호는 따로 보내 주세요. 받는 사람에게는 링크와 비밀번호가 모두 필요해요.',
 	anyoneWithLink:
 		'이 전체 링크를 가진 사람은 누구나 한 번 열 수 있어요. 받는 사람에게만 공유하세요.',
+	terminalSummary: '터미널로 열기',
+	terminalNote: '링크는 셸 기록에 남지만, 한 번 열고 나면 더 이상 열리지 않아요.',
 	recipientLinkOnlyOriginal:
 		'받는 사람 링크는 처음 만든 화면에서만 볼 수 있어요. 저장해 둔 링크를 쓰거나 새로 만드세요.',
 	keepPrivate: '관리 링크는 나만 보관하세요',

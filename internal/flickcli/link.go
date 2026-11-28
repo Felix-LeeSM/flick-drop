@@ -15,7 +15,7 @@ const SharePath = "/s/"
 
 // Identity is nil for Model A links.
 type ShareLink struct {
-	// Also the API base URL when deployed (deploy/base/ingress.yaml); a split dev setup needs --url.
+	// Also the API base URL when deployed (deploy/base/ingress.yaml); a split dev setup needs -server.
 	Origin   string
 	ID       string
 	Identity *age.HybridIdentity

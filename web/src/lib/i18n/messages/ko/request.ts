@@ -34,6 +34,9 @@ export const request: typeof source = {
 		headingUnavailable: '이 요청에는 보낼 수 없어요',
 		headingReady: '요청받은 내용 보내기',
 		intro: '보낸 내용은 요청한 사람만 열 수 있어요.',
+		terminalSummary: '터미널로 보내기',
+		terminalNote:
+			'secret.txt를 보낼 파일로 바꿔 주세요. 보낼 내용을 명령에 직접 적으면 셸 기록에 남아요.',
 		resumed: '페이지를 떠나거나 새로고침해서 보내던 내용은 사라졌어요. 이미 도착했을 수도 있어요.',
 		acceptedBody: '요청한 사람만 열 수 있어요.',
 		expiredBody: '요청한 사람에게 새 링크를 달라고 하세요.',

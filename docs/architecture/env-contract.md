@@ -123,7 +123,8 @@ machine, not by any server process.
 
 | Variable | Purpose |
 | --- | --- |
-| `FLICK_URL` | Deployment URL for `flick send`, `flick request`, `flick live`, and `flick join`. `flick open`, `flick submit`, and `flick receive` with a full link use that link's origin (`cmd/flick/main.go` `runOpen`, `runSubmit`, `runReceive`), and `flick open` with a bare secret ID falls back to this URL. The `-url` flag overrides all of it; when neither is set the CLI uses its built-in default. |
+| `FLICK_SERVER` | Server URL for `flick send` (also `-live`) and `flick request`. `flick open`, `flick submit`, and `flick receive` with a full link — a `<server>/#code=<code>` live link included — use that link's origin (`cmd/flick/main.go` `runOpen`, `runSubmit`, `runReceive`), and `flick open` with a bare secret ID or 6-digit code falls back to this URL. A value without a scheme gets `https://`; `http://` must be written out (`cmd/flick/main.go:normalizeServer`). The `-server` flag (older name `-url`) overrides all of it; when neither is set the CLI uses its built-in default `http://localhost:8080`. |
+| `FLICK_URL` | The cli/v0.3.0 name of `FLICK_SERVER`, read only when `FLICK_SERVER` is unset (`cmd/flick/main.go:defaultServer`). |
 | `FLICK_PASSPHRASE` | Passphrase for non-interactive use instead of a terminal prompt. Set but empty is an error. The passphrase stays on the client and is never sent to the API. |
 
 ## Object storage backends

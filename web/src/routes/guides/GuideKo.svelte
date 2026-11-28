@@ -65,11 +65,13 @@ let { repo }: { repo: string } = $props();
 	<li><code>docs/architecture/security-model.md</code>: 범위 밖 위협까지 포함한 전체 위협 모델</li>
 	<li><code>cmd/flick</code>: 브라우저와 동일한 방식으로 암호화하는 명령줄 클라이언트</li>
 </ul>
-<p>명령줄 클라이언트를 설치하면 터미널에서 바로 보내고 열 수 있어요.</p>
+<p>명령줄 클라이언트를 설치하면 터미널에서 바로 보내고 열 수 있어요. <code>flick open</code>에는 공유 링크, 실시간 전송의 6자리 코드, <code>https://…/#code=…</code> 주소 중 무엇이든 넣을 수 있어요.</p>
 <pre><code>go install github.com/Felix-LeeSM/flick-drop/cmd/flick@latest
 flick send -ttl 1h -file report.pdf
-flick open 'https://flick.example/s/…#key=…'</code></pre>
-<p>macOS, Linux, Windows용 빌드와 <code>SHA256SUMS</code> 파일은 각 <code>cli/v*</code> 릴리스에 올라와요. <code>FLICK_URL</code> 환경 변수에 사용할 인스턴스 주소를 지정하세요.</p>
+flick open 'https://flick.example/s/…#key=…'
+flick send -live "wifi password"
+flick open 305817</code></pre>
+<p>macOS, Linux, Windows용 빌드와 <code>SHA256SUMS</code> 파일은 각 <code>cli/v*</code> 릴리스에 올라와요. 링크에는 서버 주소가 들어 있고, 코드만 쓸 때는 <code>FLICK_SERVER</code> 환경 변수나 <code>-server</code> 옵션으로 사용할 인스턴스 주소를 지정하세요.</p>
 
 <h2 id="self-host">{t().guides.sections.selfHost}</h2>
 <p>Flick은 직접 제어하는 작은 서버에서 운영하도록 설계됐어요. 전체 구성은 웹 프런트엔드(빌드한 SvelteKit 앱을 서빙하는 nginx), Go API, Go 정리 워커, NATS JetStream, PostgreSQL 17로 이루어져요. Valkey는 선택 사항이지만 실시간 전송을 쓰려면 필요해요. S3 호환 버킷도 선택 사항이며, 없으면 파일 크기가 데이터베이스에 저장할 수 있는 1 MiB로 제한돼요.</p>

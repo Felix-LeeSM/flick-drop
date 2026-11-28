@@ -81,7 +81,8 @@ export const live: typeof source = {
 		showQr: 'QR 보기',
 		cancel: '전송 취소',
 		keepOpen: '이 탭을 열어 두세요.',
-		keepOpenBody: '서버에는 아무것도 저장되지 않아요. 받는 사람이 연결하면 브라우저가 바로 보내요.'
+		keepOpenBody: '서버에는 아무것도 저장되지 않아요. 받는 사람이 연결하면 브라우저가 바로 보내요.',
+		terminalSummary: '터미널로 받기'
 	},
 	pending: {
 		devicesWaiting: (count: number, capacity: number) => `기기 ${count}/${capacity}대 대기 중`,

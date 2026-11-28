@@ -14,6 +14,7 @@ import DeliveryFrame from '#lib/components/DeliveryFrame.svelte';
 import NativeShareButton from '#lib/components/NativeShareButton.svelte';
 import QrModal from '#lib/components/QrModal.svelte';
 import RemainingTime from '#lib/components/RemainingTime.svelte';
+import TerminalCommand from '#lib/components/TerminalCommand.svelte';
 import UrlField from '#lib/components/UrlField.svelte';
 import { Button } from '#lib/components/ui/button/index.js';
 import { t } from '#lib/i18n/index.js';
@@ -264,6 +265,8 @@ onMount(() => {
 					<Button variant="outline" size="seg" onclick={() => { qrOpen = true; handOffRecipientLink(); }}><QrCodeIcon class="size-4" aria-hidden="true" />{t().manage.showQr}</Button>
 				</div>
 				<p class="text-[0.8125rem] text-muted-foreground">{usesPassphrase ? t().manage.sendPassphraseSeparately : t().manage.anyoneWithLink}</p>
+				<!-- Single quotes: the #key fragment may hold shell metacharacters such as &. -->
+				<TerminalCommand summary={t().manage.terminalSummary} command={`flick open '${recipientUrl}'`} id="share-terminal-command" note={t().manage.terminalNote} oncopied={handOffRecipientLink} />
 			</section>
 		{:else if !snapshot || snapshot.can_cancel}
 			<p class="text-sm text-muted-foreground">{t().manage.recipientLinkOnlyOriginal}</p>

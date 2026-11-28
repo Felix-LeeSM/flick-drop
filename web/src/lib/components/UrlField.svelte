@@ -12,6 +12,7 @@ type Props = {
 	label?: string;
 	copyLabel?: string;
 	prominent?: boolean;
+	wrap?: boolean;
 	oncopied?: () => void;
 };
 
@@ -22,6 +23,7 @@ let {
 	label,
 	copyLabel,
 	prominent = false,
+	wrap = false,
 	oncopied
 }: Props = $props();
 
@@ -48,15 +50,23 @@ async function copy(): Promise<void> {
 </script>
 
 <div class="grid w-full gap-1.5">
-	<div class={cn('relative flex items-center', className)}>
-		<Input
-			{id}
-			class={cn('h-12 w-full truncate pr-12 font-mono text-sm', prominent && 'pr-24')}
-			value={value}
-			readonly
-			aria-label={label ?? t().common.urlField.label}
-			title={value}
-		/>
+	<div class={cn('relative', !wrap && 'flex items-center', className)}>
+		{#if wrap}
+			<!-- Wraps where Input would truncate, so the end of a long command (a code, a quote) stays visible. -->
+			<code
+				{id}
+				class="block min-h-12 w-full rounded-[10px] border border-input bg-card py-3 pr-12 pl-2.5 font-mono text-sm/[1.5] whitespace-pre-wrap [overflow-wrap:anywhere] shadow-xs select-all dark:bg-input/30"
+			>{value}</code>
+		{:else}
+			<Input
+				{id}
+				class={cn('h-12 w-full truncate pr-12 font-mono text-sm', prominent && 'pr-24')}
+				value={value}
+				readonly
+				aria-label={label ?? t().common.urlField.label}
+				title={value}
+			/>
+		{/if}
 		<Button
 			type="button"
 			variant={prominent ? 'default' : 'ghost'}
@@ -65,6 +75,7 @@ async function copy(): Promise<void> {
 				prominent
 					? 'absolute right-1.5 h-9 gap-1.5 rounded-lg px-3 text-[0.8125rem]'
 					: 'absolute right-1.5 size-9 text-muted-foreground hover:text-foreground',
+				wrap && 'top-1.5',
 				!prominent && copyState === 'copied' && 'bg-success/15 text-success'
 			)}
 			aria-label={copyLabel ?? t().common.urlField.copyToClipboard}

@@ -82,7 +82,8 @@ export const live: typeof source = {
 		cancel: '転送をキャンセル',
 		keepOpen: 'このタブは開いたままにしてください。',
 		keepOpenBody:
-			'サーバーには何も保存されません。受け取る人がつながると、この端末からその場で送ります。'
+			'サーバーには何も保存されません。受け取る人がつながると、この端末からその場で送ります。',
+		terminalSummary: 'ターミナルで受け取る'
 	},
 	pending: {
 		devicesWaiting: (count: number, capacity: number) => `待機中の端末 ${count}/${capacity}台`,

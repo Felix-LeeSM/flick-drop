@@ -21,6 +21,11 @@ export const common = {
 		copied: 'Copied',
 		copyFailed: 'Copy unavailable. Select the link above and copy it.'
 	},
+	terminal: {
+		copyCommand: 'Copy terminal command',
+		needsCli: 'Needs the flick CLI',
+		installGuide: 'Install guide'
+	},
 	share: {
 		shareLink: 'Share link',
 		failed: 'Could not share. Copy the link or use its QR code.'

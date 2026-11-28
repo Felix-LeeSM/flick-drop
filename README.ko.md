@@ -40,7 +40,7 @@ macOS, Linux, Windows용 바이너리가 각 `cli/v*` [릴리스](https://github
 **macOS / Linux:**
 
 ```bash
-version=v0.3.0
+version=v0.4.0
 platform=darwin_arm64   # 또는 darwin_amd64, linux_amd64, linux_arm64
 base=https://github.com/Felix-LeeSM/flick-drop/releases/download/cli/$version
 
@@ -67,7 +67,7 @@ go install github.com/Felix-LeeSM/flick-drop/cmd/flick@latest
 
 ```bash
 # 사용할 Flick 인스턴스 지정 (아래는 데모 주소이며, 직접 운영 시 본인 도메인으로 변경)
-export FLICK_URL=https://flick.makana.cc
+export FLICK_SERVER=flick.makana.cc   # 스킴 없이 쓰면 https:// 로 접속해요
 
 # 비밀번호 없이 보내기 (키가 #key=... 에 포함됨)
 flick send "sk-live-example"
@@ -96,8 +96,9 @@ flick receive - < retrieval-link.txt
 
 # 근거리 기기로 실시간 전송: 서버에 아무것도 저장되지 않고, 수신자가 소리 내어 읽는
 # 3자리 번호로 확인해요 (에이전트: -confirm auto 또는 -confirm <nnn>)
-flick live "wifi password"
-flick join 305817
+flick send -live "wifi password"
+# 수신자는 출력된 https://.../#code=305817 링크를 브라우저로 열거나, 터미널에서 실행해요:
+flick open 'https://flick.makana.cc/#code=305817'   # 또는 간단히: flick open 305817
 ```
 
 `-reveal`을 넘기기 전에는 복호화된 값이 stdout에 나가지 않아서 터미널 스크롤백이나 에이전트·CI 로그에 비밀이 남지 않아요. 대신 저장된 파일 경로를 알려주고, `flick open -json`은 `-reveal`과 함께 쓰지 않는 한 비밀 필드 값을 빼고 구조만 내보내요.

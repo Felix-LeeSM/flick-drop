@@ -40,7 +40,7 @@ Prebuilt binaries for macOS, Linux, and Windows are attached to each `cli/v*` [r
 **macOS and Linux:**
 
 ```bash
-version=v0.3.0
+version=v0.4.0
 platform=darwin_arm64   # or darwin_amd64, linux_amd64, linux_arm64
 base=https://github.com/Felix-LeeSM/flick-drop/releases/download/cli/$version
 
@@ -67,7 +67,7 @@ go install github.com/Felix-LeeSM/flick-drop/cmd/flick@latest
 
 ```bash
 # Point at a Flick instance (demo shown below; replace with your own origin when self-hosting)
-export FLICK_URL=https://flick.makana.cc
+export FLICK_SERVER=flick.makana.cc   # a bare host means https://
 
 # Passphrase-free link (key travels in #key=...)
 flick send "sk-live-example"
@@ -96,8 +96,9 @@ flick receive - < retrieval-link.txt
 
 # Live transfer to a nearby device: nothing is stored, the receiver confirms
 # with a 3-digit number read out loud (agents: -confirm auto or -confirm <nnn>)
-flick live "wifi password"
-flick join 305817
+flick send -live "wifi password"
+# The receiver opens the printed https://.../#code=305817 link in a browser, or runs:
+flick open 'https://flick.makana.cc/#code=305817'   # or just: flick open 305817
 ```
 
 Flags can appear before or after positional arguments. A passphrase is never accepted as a flag, because command arguments show up in `ps` and shell history; for scripted use, set `FLICK_PASSPHRASE` in place of the prompt.

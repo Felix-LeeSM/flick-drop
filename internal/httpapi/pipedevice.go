@@ -21,6 +21,8 @@ func pipeDeviceLabel(userAgent string) string {
 // Edge, Opera, Samsung Internet also claim Chrome and Safari; CriOS also claims Safari. Order matters.
 func pipeBrowserName(ua string) string {
 	switch {
+	case strings.HasPrefix(ua, "flick-cli/"):
+		return "Flick CLI"
 	case strings.Contains(ua, "Edg/"), strings.Contains(ua, "EdgA/"), strings.Contains(ua, "EdgiOS/"):
 		return "Edge"
 	case strings.Contains(ua, "OPR/"), strings.Contains(ua, "Opera"):

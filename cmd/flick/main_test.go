@@ -296,16 +296,219 @@ func TestPassphraseReadersRejectAnEmptyEnvironmentValue(t *testing.T) {
 	}
 }
 
-func TestDefaultURLPrefersTheEnvironment(t *testing.T) {
+func TestDefaultServerPrefersFlickServerOverItsOlderName(t *testing.T) {
 	withTimeout(t, 30*time.Second)
-	t.Setenv("FLICK_URL", "https://flick.example.com")
-	if got := defaultURL(); got != "https://flick.example.com" {
-		t.Errorf("defaultURL = %q", got)
+	for _, tc := range []struct{ server, oldName, want string }{
+		{"https://new.example", "https://old.example", "https://new.example"},
+		{"", "https://old.example/", "https://old.example"},
+		{"new.example:8443", "", "https://new.example:8443"},
+		{"", "", defaultAPIURL},
+	} {
+		t.Setenv("FLICK_SERVER", tc.server)
+		t.Setenv("FLICK_URL", tc.oldName)
+		if got, err := defaultServer(); err != nil || got != tc.want {
+			t.Errorf("FLICK_SERVER=%q FLICK_URL=%q: defaultServer = %q, %v; want %q", tc.server, tc.oldName, got, err, tc.want)
+		}
 	}
 
+	t.Setenv("FLICK_SERVER", "ftp://flick.example")
+	if _, err := defaultServer(); err == nil || !strings.Contains(err.Error(), "FLICK_SERVER") {
+		t.Errorf("err = %v, want the bad variable named", err)
+	}
+}
+
+func TestNormalizeServerAddsHTTPSToABareHost(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	for raw, want := range map[string]string{
+		"flick.example":             "https://flick.example",
+		"flick.example:8443":        "https://flick.example:8443",
+		" https://flick.example/ ":  "https://flick.example",
+		"http://localhost:8080":     "http://localhost:8080",
+		"https://flick.example/app": "https://flick.example/app",
+	} {
+		if got, err := normalizeServer(raw); err != nil || got != want {
+			t.Errorf("normalizeServer(%q) = %q, %v; want %q", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{"", "ftp://flick.example", "https://", "http:///path"} {
+		if got, err := normalizeServer(raw); err == nil {
+			t.Errorf("normalizeServer(%q) = %q, want an error", raw, got)
+		}
+	}
+}
+
+func TestServerFlagTakesEitherNameButNotBoth(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	t.Setenv("FLICK_SERVER", "")
 	t.Setenv("FLICK_URL", "")
-	if got := defaultURL(); got != defaultAPIURL {
-		t.Errorf("defaultURL = %q, want the built-in default %q", got, defaultAPIURL)
+	parse := func(args ...string) (string, error) {
+		flags := flag.NewFlagSet("test", flag.ContinueOnError)
+		server := addServerFlag(flags, "")
+		if err := flags.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		return server.orDefault()
+	}
+	if got, err := parse("-server", "a.example"); err != nil || got != "https://a.example" {
+		t.Errorf("-server = %q, %v", got, err)
+	}
+	if got, err := parse("-url", "http://b.example"); err != nil || got != "http://b.example" {
+		t.Errorf("-url = %q, %v", got, err)
+	}
+	if got, err := parse(); err != nil || got != defaultAPIURL {
+		t.Errorf("no flag = %q, %v; want the built-in default", got, err)
+	}
+	if _, err := parse("-server", "a.example", "-url", "b.example"); err == nil {
+		t.Error("accepted -server and -url together")
+	}
+}
+
+func TestSendLiveRejectsFlagsOnlyAStoredLinkUses(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	for _, args := range [][]string{
+		{"-live", "-ttl", "1h", "payload"},
+		{"-live", "-passphrase", "payload"},
+		{"-live", "-share-url", "https://web.example", "payload"},
+	} {
+		err := runSend(context.Background(), args)
+		if err == nil || !strings.Contains(err.Error(), args[1]+" applies to a stored link") {
+			t.Errorf("send %v: err = %v, want %s refused", args, err, args[1])
+		}
+	}
+	if err := runSend(context.Background(), []string{"-confirm", "auto", "payload"}); err == nil ||
+		!strings.Contains(err.Error(), "-confirm applies only to -live") {
+		t.Errorf("send -confirm without -live: err = %v", err)
+	}
+}
+
+// The non-JSON sender keeps stdout to the bare code and tells the receiver both ways in.
+func TestSendLiveNamesTheBrowserAndTerminalWaysIn(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/pipe/init":
+			fmt.Fprint(w, `{"code":"305817","expires_in":180,"sender_token":"sender-token"}`)
+		case "/api/pipe/wait":
+			w.WriteHeader(http.StatusGone)
+			fmt.Fprint(w, `{"error":{"code":"expired","message":"expired"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	stdout, stderr, _ := captureOutput(t, func() error {
+		return runSend(context.Background(), []string{"-live", "-server", server.URL + "/", "-confirm", "auto", "payload"})
+	})
+	if stdout != "305817\n" {
+		t.Errorf("stdout = %q, want only the code line", stdout)
+	}
+	receiveURL := server.URL + "/#code=305817"
+	for _, want := range []string{
+		"  Browser   " + receiveURL + "\n",
+		"  Terminal  flick open '" + receiveURL + "'\n",
+		"The code expires in 180 seconds. Nothing is stored on the server.\n",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want %q", stderr, want)
+		}
+	}
+}
+
+// A /#code= link names its own server, like a share link does.
+func TestOpenReceivesALiveTransferFromACodeLinkAtItsOrigin(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	t.Setenv("FLICK_SERVER", "http://127.0.0.1:1")
+	const payload = "live over a code link"
+	server := relayWithReply(func(recipient string) (string, string, []byte) {
+		return "text", "", mustSeal(recipient, payload)
+	})
+	defer server.Close()
+	dir := t.TempDir()
+
+	stdout, _, err := captureOutput(t, func() error {
+		return run([]string{"open", server.URL + "/#code=305-817", "-output-dir", dir})
+	})
+	if err != nil {
+		t.Fatalf("open <code link>: %v", err)
+	}
+	saved := strings.TrimSpace(stdout)
+	if got := readFile(t, saved); got != payload {
+		t.Errorf("saved %q, want the live payload", got)
+	}
+}
+
+// cli/v0.3.0 scripts keep working, and the user learns the new form.
+func TestOlderCommandNamesStillWorkAndPointToTheNewForm(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	t.Run("join", func(t *testing.T) {
+		server := relayWithReply(func(recipient string) (string, string, []byte) {
+			return "text", "", mustSeal(recipient, "joined")
+		})
+		defer server.Close()
+		stdout, stderr, err := captureOutput(t, func() error {
+			return run([]string{"join", "-url", server.URL, "-output-dir", t.TempDir(), "305817"})
+		})
+		if err != nil {
+			t.Fatalf("join: %v", err)
+		}
+		if got := readFile(t, strings.TrimSpace(stdout)); got != "joined" {
+			t.Errorf("saved %q", got)
+		}
+		if !strings.Contains(stderr, `flick: "flick join" is now "flick open"`) {
+			t.Errorf("stderr = %q, want the pointer to flick open", stderr)
+		}
+	})
+	t.Run("join refuses a share link", func(t *testing.T) {
+		if err := runJoin(context.Background(), []string{"abc123"}); err == nil || !strings.Contains(err.Error(), "six digits") {
+			t.Errorf("err = %v, want the code-only refusal", err)
+		}
+	})
+	t.Run("live", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/pipe/init":
+				fmt.Fprint(w, `{"code":"305817","expires_in":180,"sender_token":"sender-token"}`)
+			case "/api/pipe/wait":
+				w.WriteHeader(http.StatusGone)
+				fmt.Fprint(w, `{"error":{"code":"expired","message":"expired"}}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		stdout, stderr, _ := captureOutput(t, func() error {
+			return run([]string{"live", "-url", server.URL, "-confirm", "auto", "payload"})
+		})
+		if stdout != "305817\n" {
+			t.Errorf("stdout = %q, want the code line a v0.3.0 script reads", stdout)
+		}
+		if !strings.Contains(stderr, `flick: "flick live" is now "flick send -live"`) {
+			t.Errorf("stderr = %q, want the pointer to flick send -live", stderr)
+		}
+	})
+}
+
+func TestNewClientNamesTheCLIInItsUserAgent(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	original := version
+	t.Cleanup(func() { version = original })
+	version = "v9.9.9"
+	var mu sync.Mutex
+	agent := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		agent = r.Header.Get("User-Agent")
+		mu.Unlock()
+		fmt.Fprint(w, `{}`)
+	}))
+	defer server.Close()
+
+	newClient(server.URL).Config(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if agent != "flick-cli/v9.9.9" {
+		t.Errorf("User-Agent = %q, want flick-cli/v9.9.9", agent)
 	}
 }
 
@@ -337,8 +540,8 @@ func TestUsageNamesBothCommands(t *testing.T) {
 	withTimeout(t, 30*time.Second)
 	for _, needed := range []string{
 		"flick send", "flick open", "flick request", "flick submit", "flick receive",
-		"flick live", "flick join",
-		"FLICK_PASSPHRASE", "FLICK_URL", "-reveal", "-credential",
+		"flick send -live", "flick open 305817", "#code=",
+		"FLICK_SERVER", "FLICK_URL", "FLICK_PASSPHRASE", "-reveal", "-credential",
 	} {
 		if !strings.Contains(usage, needed) {
 			t.Errorf("usage text does not mention %q", needed)
@@ -365,7 +568,7 @@ func TestRunLiveJSONKeepsStdoutToOneObject(t *testing.T) {
 	defer server.Close()
 
 	stdout, stderr, err := captureOutput(t, func() error {
-		return runLive(context.Background(), []string{"-url", server.URL, "-json", "-confirm", "auto", "payload"})
+		return runSend(context.Background(), []string{"-live", "-server", server.URL, "-json", "-confirm", "auto", "payload"})
 	})
 	if err == nil {
 		t.Fatal("an ended room reported success")
@@ -514,10 +717,10 @@ func TestRunLiveSendsToTheFirstDeviceAndPrintsOneJSONObject(t *testing.T) {
 	defer server.Close()
 
 	stdout, stderr, err := captureOutput(t, func() error {
-		return runLive(context.Background(), []string{"-url", server.URL, "-json", "-confirm", "auto", payload})
+		return runSend(context.Background(), []string{"-live", "-server", server.URL, "-json", "-confirm", "auto", payload})
 	})
 	if err != nil {
-		t.Fatalf("runLive: %v", err)
+		t.Fatalf("send -live: %v", err)
 	}
 	out := oneJSONObject(t, stdout)
 	if out["code"] != "305817" || out["verify_code"] != "482" {
@@ -576,10 +779,10 @@ func TestRunJoinJSONReportsAnOverLimitPayloadAndKeepsIt(t *testing.T) {
 	dir := t.TempDir()
 
 	stdout, stderr, err := captureOutput(t, func() error {
-		return runJoin(context.Background(), []string{"-url", server.URL, "-json", "-output-dir", dir, "305-817"})
+		return runOpen(context.Background(), []string{"-server", server.URL, "-json", "-output-dir", dir, "305-817"})
 	})
 	if err != nil {
-		t.Fatalf("runJoin: %v", err)
+		t.Fatalf("open <code>: %v", err)
 	}
 	out := oneJSONObject(t, stdout)
 	if out["over_inline_limit"] != true || out["kind"] != "text" || out["code"] != "305817" {
@@ -659,7 +862,7 @@ func TestOpenRevealRescuesThePayloadWhenTheReaderIsGone(t *testing.T) {
 	}
 	defer stderrFile.Close()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$", "--",
-		"open", "-url", server.URL, "-reveal", flickcli.BuildShareLink(server.URL, "secret1", identity))
+		"open", "-server", server.URL, "-reveal", flickcli.BuildShareLink(server.URL, "secret1", identity))
 	cmd.Stdout = writer
 	cmd.Stderr = stderrFile
 	cmd.Env = append(os.Environ(), "FLICK_TEST_REVEAL_CHILD=1")
@@ -801,7 +1004,7 @@ func TestFinishOpenedDoesNotRescueWhenNoValueWasOnStdout(t *testing.T) {
 func TestOpenReplyCommandsRescueARevealedPayloadWhenStdoutIsGone(t *testing.T) {
 	withTimeout(t, 30*time.Second)
 	const payload = "the only copy of the reply"
-	for _, command := range []string{"receive", "join"} {
+	for _, command := range []string{"receive", "open-code"} {
 		t.Run(command, func(t *testing.T) {
 			var stderr string
 			var err error
@@ -830,7 +1033,7 @@ func TestOpenReplyCommandsRescueARevealedPayloadWhenStdoutIsGone(t *testing.T) {
 func TestOpenReplyCommandsSaveAFileUnderReveal(t *testing.T) {
 	withTimeout(t, 30*time.Second)
 	const payload = "file reply bytes"
-	for _, command := range []string{"receive", "join"} {
+	for _, command := range []string{"receive", "open-code"} {
 		// A fresh directory per run, so the file it holds is this run's.
 		intoFreshDir := func(t *testing.T) (dir string, flags []string) {
 			dir = t.TempDir()
@@ -905,7 +1108,7 @@ func TestRunFailsWhenStdoutCannotCarryItsResult(t *testing.T) {
 		})
 		defer server.Close()
 
-		err := runWithClosedStdout(t, "send", "-url", server.URL, "payload")
+		err := runWithClosedStdout(t, "send", "-server", server.URL, "payload")
 		want := "the secret was created and expires at 2026-01-01T00:00:00Z, but its link could not be written to stdout"
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("err = %v, want %q", err, want)
@@ -930,7 +1133,7 @@ func TestRunFailsWhenStdoutCannotCarryItsResult(t *testing.T) {
 		defer server.Close()
 		dir := t.TempDir()
 
-		err = runWithClosedStdout(t, "open", "-url", server.URL, "-output-dir", dir,
+		err = runWithClosedStdout(t, "open", "-server", server.URL, "-output-dir", dir,
 			flickcli.BuildShareLink(server.URL, "secret1", identity))
 		if err == nil || errors.Is(err, flickcli.ErrWriteAfterConsume) {
 			t.Fatalf("err = %v, want a plain write error that leaves the saved file alone", err)
@@ -950,7 +1153,7 @@ func TestRunFailsWhenStdoutCannotCarryItsResult(t *testing.T) {
 		})
 		defer server.Close()
 
-		err := runWithClosedStdout(t, "request", "-url", server.URL)
+		err := runWithClosedStdout(t, "request", "-server", server.URL)
 		want := "the request was created and expires at 2026-01-01T00:00:00Z," +
 			" but its submission link could not be written to stdout"
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -979,7 +1182,7 @@ func TestRunFailsWhenStdoutCannotCarryItsResult(t *testing.T) {
 		})
 		defer server.Close()
 
-		err := runWithClosedStdout(t, "live", "-url", server.URL, "-confirm", "auto", "payload")
+		err := runWithClosedStdout(t, "send", "-live", "-server", server.URL, "-confirm", "auto", "payload")
 		want := "the live code could not be written to stdout, so nothing was sent"
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("err = %v, want %q", err, want)
@@ -1004,10 +1207,10 @@ func openReply(t *testing.T, command, kind string, payload []byte, flags ...stri
 		// The name travels beside the body, sealed to the same recipient.
 		return kind, base64.StdEncoding.EncodeToString(mustSeal(recipient, "photo.jpg")), body
 	}
-	if command == "join" {
+	if command == "open-code" {
 		server := relayWithReply(reply)
 		defer server.Close()
-		return runJoin(context.Background(), append(append([]string{"-url", server.URL}, flags...), "305817"))
+		return runOpen(context.Background(), append(append([]string{"-server", server.URL}, flags...), "305817"))
 	}
 
 	identity, err := clientcrypto.NewIdentity()
@@ -1036,7 +1239,7 @@ func openReply(t *testing.T, command, kind string, payload []byte, flags ...stri
 	}))
 	defer server.Close()
 	token := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
-	return runReceive(context.Background(), append(append([]string{"-url", server.URL}, flags...),
+	return runReceive(context.Background(), append(append([]string{"-server", server.URL}, flags...),
 		flickcli.BuildRetrievalLink(server.URL, "req1", token, identity)))
 }
 
@@ -1120,7 +1323,7 @@ func onlyEntryIn(t *testing.T, dir string) string {
 func TestRunLiveRefusesWithoutATerminalOrConfirm(t *testing.T) {
 	withTimeout(t, 30*time.Second)
 	withStdin(t, "payload\n", func() {
-		err := runLive(context.Background(), []string{"payload"})
+		err := runSend(context.Background(), []string{"-live", "payload"})
 		if err == nil || !strings.Contains(err.Error(), "-confirm") {
 			t.Errorf("err = %v, want the -confirm refusal before any room is created", err)
 		}
