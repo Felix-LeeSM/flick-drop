@@ -98,7 +98,7 @@ flick receive - < retrieval-link.txt
 # with a 3-digit number read out loud (agents: -confirm auto or -confirm <nnn>)
 flick send -live "wifi password"
 # The receiver opens the printed https://.../#code=305817 link in a browser, or runs:
-flick open https://flick.makana.cc/#code=305817   # or just: flick open 305817
+flick open 'https://flick.makana.cc/#code=305817'   # or just: flick open 305817
 ```
 
 Flags can appear before or after positional arguments. A passphrase is never accepted as a flag, because command arguments show up in `ps` and shell history; for scripted use, set `FLICK_PASSPHRASE` in place of the prompt.

@@ -35,7 +35,7 @@ process, not a service. It has no config file, no database, and no telemetry.
   scripts, and a refusal before `/init` when there is neither a terminal nor
   `-confirm`, so no room is burned. Its stdout is exactly the 6-digit code
   line; stderr names the browser link `<server>/#code=<code>` and the
-  terminal command `flick open <server>/#code=<code>`.
+  terminal command `flick open '<server>/#code=<code>'`.
 - `flick open` (`cmd/flick/main.go:runOpen`) takes a share link, a secret ID,
   a 6-digit live code (`305817` or `305-817`), or a `<server>/#code=<code>`
   link; `internal/flickcli/pipe.go:ParseLiveLink` decides, and a code goes to

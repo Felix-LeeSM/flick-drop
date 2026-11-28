@@ -406,7 +406,7 @@ func TestSendLiveNamesTheBrowserAndTerminalWaysIn(t *testing.T) {
 	receiveURL := server.URL + "/#code=305817"
 	for _, want := range []string{
 		"  Browser   " + receiveURL + "\n",
-		"  Terminal  flick open " + receiveURL + "\n",
+		"  Terminal  flick open '" + receiveURL + "'\n",
 		"The code expires in 180 seconds. Nothing is stored on the server.\n",
 	} {
 		if !strings.Contains(stderr, want) {

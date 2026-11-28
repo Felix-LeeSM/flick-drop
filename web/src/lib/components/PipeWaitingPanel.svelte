@@ -294,7 +294,7 @@ let directReceiveUrl = $derived(
 				</Button>
 			</div>
 
-			<TerminalCommand summary={t().live.waiting.terminalSummary} command={`flick open ${directReceiveUrl}`} id="pipe-terminal-command" />
+			<TerminalCommand summary={t().live.waiting.terminalSummary} command={`flick open '${directReceiveUrl}'`} id="pipe-terminal-command" />
 
 			<aside class="rounded-lg bg-muted/40 px-3.5 py-2.5 text-left text-xs text-muted-foreground">
 				<p class="leading-relaxed">

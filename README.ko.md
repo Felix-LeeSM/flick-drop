@@ -98,7 +98,7 @@ flick receive - < retrieval-link.txt
 # 3자리 번호로 확인해요 (에이전트: -confirm auto 또는 -confirm <nnn>)
 flick send -live "wifi password"
 # 수신자는 출력된 https://.../#code=305817 링크를 브라우저로 열거나, 터미널에서 실행해요:
-flick open https://flick.makana.cc/#code=305817   # 또는 간단히: flick open 305817
+flick open 'https://flick.makana.cc/#code=305817'   # 또는 간단히: flick open 305817
 ```
 
 `-reveal`을 넘기기 전에는 복호화된 값이 stdout에 나가지 않아서 터미널 스크롤백이나 에이전트·CI 로그에 비밀이 남지 않아요. 대신 저장된 파일 경로를 알려주고, `flick open -json`은 `-reveal`과 함께 쓰지 않는 한 비밀 필드 값을 빼고 구조만 내보내요.

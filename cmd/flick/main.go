@@ -68,7 +68,7 @@ receiver opens the printed code in a browser or a terminal and confirms
 themselves with a 3-digit number read out loud:
   flick send -live "wifi password"
   flick open 305817
-  flick open https://flick.example/#code=305817
+  flick open 'https://flick.example/#code=305817'
 Without a terminal, say how to confirm the receiver ("-confirm auto" takes the
 first device, "-confirm 482" waits for that number).
 
@@ -1132,7 +1132,7 @@ func sendLive(ctx context.Context, client *flickcli.Client, input liveSendInput)
 		}
 		fmt.Fprintln(os.Stderr, "Receive it with either:")
 		fmt.Fprintf(os.Stderr, "  Browser   %s\n", receiveURL)
-		fmt.Fprintf(os.Stderr, "  Terminal  flick open %s\n", receiveURL)
+		fmt.Fprintf(os.Stderr, "  Terminal  flick open '%s'\n", receiveURL)
 		fmt.Fprintf(os.Stderr, "The code expires in %d seconds. Nothing is stored on the server.\n", session.ExpiresIn)
 		fmt.Fprintln(os.Stderr, "Waiting for a device...")
 		return nil

@@ -932,7 +932,7 @@ for (const width of [320, 360]) {
 			const command = page.locator('#pipe-terminal-command');
 			assert.equal(
 				await command.textContent(),
-				`flick open ${new URL(baseUrl).origin}/#code=741928`
+				`flick open '${new URL(baseUrl).origin}/#code=741928'`
 			);
 			// The command wraps instead of truncating, so its trailing code stays on screen.
 			assert.equal(

@@ -98,7 +98,7 @@ flick receive - < retrieval-link.txt
 # 読む3桁の番号で確認します（エージェント: -confirm auto または -confirm <nnn>）
 flick send -live "wifi password"
 # 受取人は表示された https://.../#code=305817 のリンクをブラウザで開くか、ターミナルで実行します:
-flick open https://flick.makana.cc/#code=305817   # または単に: flick open 305817
+flick open 'https://flick.makana.cc/#code=305817'   # または単に: flick open 305817
 ```
 
 `-reveal`を渡すまで、復号された値がstdoutに出ることはありません。ターミナルのスクロールバックやエージェント・CIのログに秘密が残らないよう、代わりに保存先のファイルパスを報告し、`flick open -json`は`-reveal`と併用しない限りシークレットフィールドの値を除いた構造だけを出力します。
