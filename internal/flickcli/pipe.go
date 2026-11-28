@@ -57,23 +57,23 @@ type LiveLink struct {
 // caller can read it as a share link instead; a 128-bit secret ID is never six digits.
 func ParseLiveLink(raw string) (link LiveLink, ok bool, err error) {
 	trimmed := strings.TrimSpace(raw)
-	if !strings.Contains(trimmed, "://") {
+	if !strings.Contains(trimmed, "#code=") {
+		if strings.Contains(trimmed, "://") {
+			return LiveLink{}, false, nil
+		}
 		code, err := NormalizePipeCode(trimmed)
 		if err != nil {
 			return LiveLink{}, false, nil
 		}
 		return LiveLink{Code: code}, true, nil
 	}
-	parsed, err := url.Parse(trimmed)
+	parsed, err := parseLinkURL(trimmed, trimmed, "live transfer link")
 	if err != nil {
-		return LiveLink{}, false, nil
+		return LiveLink{}, true, err
 	}
 	fragment, isLive := strings.CutPrefix(parsed.Fragment, "code=")
 	if !isLive {
 		return LiveLink{}, false, nil
-	}
-	if parsed.Host == "" {
-		return LiveLink{}, true, fmt.Errorf("live transfer link %q has no host", raw)
 	}
 	code, err := NormalizePipeCode(fragment)
 	if err != nil {

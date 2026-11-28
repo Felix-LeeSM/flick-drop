@@ -250,7 +250,7 @@ server. The current suites are:
 | Suite | Covers |
 | --- | --- |
 | `CreateForms.browser.mjs` | Create forms: lifetime presets and custom bounds, pending state, type and delivery tabs, layout at narrow widths, picked file names and the request button at 150% text size, a picked folder's single row and `<folder>.zip` summary, a 200-character folder name at 360px, passphrase switch and generator. |
-| `LiveRelay.browser.mjs` | "Live transfer" live relay UI with mocked pipe API: Receive dialog (including its fit on phone screens at 150% text size, its vertical centering, its Connect button inside the visible area left by an assumed 290px keypad at 100% text size, and `/leave` on close while waiting), `#code=` deep link, error and room-full states, sender waiting list and code card (including the QR dialog closing when a device joins), Deny and Send, and full-page received Secret view. |
+| `LiveRelay.browser.mjs` | "Live transfer" live relay UI with mocked pipe API: Receive dialog (including its fit on phone screens at 150% text size, its vertical centering, its Connect button inside the visible area left by an assumed 290px keypad at 100% text size, and `/leave` on close while waiting), `#code=` deep link, error and room-full states, sender waiting list and code card (including the QR dialog closing when a device joins, and the `Receive from a terminal` command `flick open '<origin>/#code=<code>'` with its copy value at 320px and 360px), Deny and Send, and full-page received Secret view. |
 | `ManageSecretPage.browser.mjs` | Sender management page (described below). |
 | `NativeShareButton.browser.mjs` | Web Share and copy/QR fallbacks (described above). |
 | `OpenSecretPage.browser.mjs` | Recipient open page (described above). |
@@ -277,8 +277,10 @@ steps.
 
 `ManageSecretPage.browser.mjs` extends the mocked browser suite with both access
 models, memory-only recipient handoff, separate copy/share/QR actions, reload,
-invalid links, retryable errors, lockout, known expiry, an open/cancel race, and
-the QR and cancel dialogs fitting a 320px screen at 150% text size.
+invalid links, retryable errors, lockout, known expiry, an open/cancel race,
+the QR and cancel dialogs fitting a 320px screen at 150% text size, and the
+`Open from a terminal` command (`flick open '<link>'`, single-quoted) copying
+without overflow at 360px and 320px/150% and ending the leave warning.
 `pnpm --dir web test:management` runs `ManageSecretPage.live.mjs` against a real
 API with #200 and #201 implemented. The live suite creates synthetic Model A/B
 text deliveries and verifies management followed by one-time open or cancellation.
@@ -292,7 +294,10 @@ tests do not replace the real API lifecycle checks.
 crypto with mocked API responses for separate sharing/private custody, missing or
 malformed keys, fingerprint pinning, exact retries after response loss, lost Open,
 cancellation races, file decryption, credential templates sent as `FLCR1:` text,
-known-expiry cleanup, 429, and inline limits.
+known-expiry cleanup, 429, inline limits, and the submit page's
+`Send from a terminal` command (`flick submit '<link>' -file secret.txt`, with
+`&mk=` when the request has a note) that never carries the retrieval token or
+identity.
 The API-client and fragment/handoff checks run in `pnpm --dir web test` alongside
 the Model A/B vectors and request crypto round trips (request material is
 generated per run by `web/src/lib/components/request-vectors.mjs`).

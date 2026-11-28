@@ -1009,8 +1009,13 @@ func normalizeServer(raw string) (string, error) {
 		server = "https://" + server
 	}
 	parsed, err := url.Parse(server)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return "", fmt.Errorf("%q is not a server URL like https://flick.example", raw)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("server %q is not a valid URL; give one like https://flick.example", raw)
+	case parsed.Scheme != "https" && parsed.Scheme != "http":
+		return "", fmt.Errorf("server %q starts with %s://; a server URL starts with https:// or http://", raw, parsed.Scheme)
+	case parsed.Host == "":
+		return "", fmt.Errorf("server %q has no host; give one like https://flick.example", raw)
 	}
 	return strings.TrimRight(server, "/"), nil
 }
