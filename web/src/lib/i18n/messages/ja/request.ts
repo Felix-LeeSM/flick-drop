@@ -34,6 +34,9 @@ export const request: typeof source = {
 		headingUnavailable: 'このリクエストには送れません',
 		headingReady: 'リクエストに送る',
 		intro: '送った内容は依頼者だけが開けます。',
+		terminalSummary: 'ターミナルで送る',
+		terminalNote:
+			'secret.txtを送るファイルに置き換えてください。送る内容をコマンドに直接書くと、シェルの履歴に残ります。',
 		resumed:
 			'ページを離れたか再読み込みしたため、送っていた内容は消えました。すでに相手に届いている可能性があります。',
 		acceptedBody: '依頼者だけが開けます。',

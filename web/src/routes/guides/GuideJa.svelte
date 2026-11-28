@@ -65,11 +65,13 @@ let { repo }: { repo: string } = $props();
 	<li><code>docs/architecture/security-model.md</code>：対象外とした脅威を含む脅威モデル全体</li>
 	<li><code>cmd/flick</code>：ブラウザと同じ方式で暗号化するコマンドラインクライアント</li>
 </ul>
-<p>コマンドラインクライアントを使うと、ターミナルから直接送信・開封できます。</p>
+<p>コマンドラインクライアントを使うと、ターミナルから直接送信・開封できます。<code>flick open</code>には共有リンク、リアルタイム転送の6桁のコード、<code>https://…/#code=…</code>形式のアドレスのいずれも渡せます。</p>
 <pre><code>go install github.com/Felix-LeeSM/flick-drop/cmd/flick@latest
 flick send -ttl 1h -file report.pdf
-flick open 'https://flick.example/s/…#key=…'</code></pre>
-<p>macOS、Linux、Windows向けのビルドと<code>SHA256SUMS</code>ファイルは、各<code>cli/v*</code>リリースに添付されています。利用するインスタンスのURLを<code>FLICK_URL</code>に設定してください。</p>
+flick open 'https://flick.example/s/…#key=…'
+flick send -live "wifi password"
+flick open 305817</code></pre>
+<p>macOS、Linux、Windows向けのビルドと<code>SHA256SUMS</code>ファイルは、各<code>cli/v*</code>リリースに添付されています。リンクにはサーバーのアドレスが含まれます。コードだけを使う場合は、利用するインスタンスのURLを<code>FLICK_SERVER</code>環境変数か<code>-server</code>オプションで指定してください。</p>
 
 <h2 id="self-host">{t().guides.sections.selfHost}</h2>
 <p>Flickは自前で管理する小規模なマシンで動かせるように設計されています。構成要素は、Webフロントエンド（ビルド済みSvelteKitアプリを配信するnginx）、Go API、Goクリーンアップワーカー、NATS JetStream、PostgreSQL 17です。Valkeyは任意ですが、リアルタイム転送を有効にする場合は必須です。S3互換バケットも任意で、使わない場合はデータベースに格納できる1 MiBがファイルサイズの上限になります。</p>

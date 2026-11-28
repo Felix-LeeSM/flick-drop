@@ -82,7 +82,8 @@ export const live = {
 		cancel: 'Cancel live transfer',
 		keepOpen: 'Keep this tab open.',
 		keepOpenBody:
-			'Nothing is saved on the server — your browser sends the secret live when the recipient connects.'
+			'Nothing is saved on the server — your browser sends the secret live when the recipient connects.',
+		terminalSummary: 'Receive from a terminal'
 	},
 	pending: {
 		devicesWaiting: (count: number, capacity: number) => `${count} of ${capacity} devices waiting`,

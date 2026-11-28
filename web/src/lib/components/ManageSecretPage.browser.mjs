@@ -362,6 +362,51 @@ test('known expiry discards link details and shows lockout', async () => {
 	}
 });
 
+for (const viewport of [
+	{ width: 360, fontSize: '100%' },
+	{ width: 320, fontSize: '150%' }
+]) {
+	test(`created link offers a single-quoted flick open command that fits ${viewport.width}px at ${viewport.fontSize} text`, async () => {
+		const page = await browser.newPage({ viewport: { width: viewport.width, height: 740 } });
+		try {
+			await fixture(page);
+			const configured = page.waitForResponse('**/api/config');
+			await page.goto(baseUrl);
+			await configured;
+			await page.getByLabel('Message', { exact: true }).fill('synthetic private message');
+			await page.locator('form button[type="submit"]').click();
+			await page.waitForURL(`**${privatePath}`);
+			await page.getByRole('heading', { name: 'Ready to open', exact: true }).waitFor();
+			await page.evaluate((size) => {
+				document.documentElement.style.fontSize = size;
+			}, viewport.fontSize);
+			const recipient = await page.getByLabel('Share URL', { exact: true }).inputValue();
+			assert.match(recipient, /#key=AGE-SECRET-KEY-PQ-1/);
+			await page.getByText('Open from a terminal', { exact: true }).click();
+			const command = await page.locator('#share-terminal-command').textContent();
+			assert.equal(command, `flick open '${recipient}'`);
+			await page.getByText('stops working once opened', { exact: false }).waitFor();
+			await page.getByRole('button', { name: 'Copy terminal command', exact: true }).click();
+			assert.deepEqual(await page.evaluate(() => window.copied), [command]);
+			assert.equal(
+				await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+				true
+			);
+			// Copying the command hands the link off, so leaving no longer asks.
+			const prompts = [];
+			page.on('dialog', (dialog) => {
+				prompts.push(dialog.message());
+				void dialog.dismiss();
+			});
+			await page.getByRole('link', { name: 'Create another', exact: true }).click();
+			await page.waitForURL(`${baseUrl}/`);
+			assert.deepEqual(prompts, []);
+		} finally {
+			await page.close();
+		}
+	});
+}
+
 test('status card wraps the refresh button clear of a long title when text is enlarged', async () => {
 	const page = await browser.newPage({ viewport: { width: 360, height: 700 } });
 	try {

@@ -903,7 +903,7 @@ test('Sender: a failed Send keeps exactly one /wait loop running', async () => {
 });
 
 for (const width of [320, 360]) {
-	test(`Sender: the waiting card keeps the code and its buttons inside ${width}px at 150% text`, async () => {
+	test(`Sender: the waiting card keeps the code, its buttons, and the terminal command inside ${width}px at 150% text`, async () => {
 		const page = await browser.newPage({ viewport: { width, height: 740 } });
 		try {
 			await routeApi(page, (path, route) => {
@@ -915,12 +915,37 @@ for (const width of [320, 360]) {
 				}
 				return route.continue();
 			});
+			await page.addInitScript(() => {
+				window.copied = [];
+				Object.defineProperty(navigator, 'clipboard', {
+					configurable: true,
+					value: { writeText: (value) => Promise.resolve(void window.copied.push(value)) }
+				});
+			});
 			await startConfirmedSender(page);
 			const code = page.getByLabel('Transfer code 741-928');
 			await code.waitFor();
 			await page.evaluate(() => {
 				document.documentElement.style.fontSize = '150%';
 			});
+			await page.getByText('Receive from a terminal', { exact: true }).click();
+			const command = page.locator('#pipe-terminal-command');
+			assert.equal(
+				await command.textContent(),
+				`flick open ${new URL(baseUrl).origin}/#code=741928`
+			);
+			// The command wraps instead of truncating, so its trailing code stays on screen.
+			assert.equal(
+				await command.evaluate((element) => {
+					const range = document.createRange();
+					range.selectNodeContents(element);
+					const last = [...range.getClientRects()].at(-1);
+					return element.scrollWidth <= element.clientWidth && last.right <= innerWidth;
+				}),
+				true
+			);
+			await page.getByRole('button', { name: 'Copy terminal command', exact: true }).click();
+			assert.deepEqual(await page.evaluate(() => window.copied), [await command.textContent()]);
 			const fit = await code.evaluate(async (row) => {
 				const card = row.closest('section');
 				// 글자 크기 변경에 따른 버튼 전환(transition-all)이 끝난 뒤 잰다.

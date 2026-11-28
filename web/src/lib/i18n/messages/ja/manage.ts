@@ -48,6 +48,8 @@ export const manage: typeof source = {
 		'パスワードは別の方法で送ってください。受け取る人にはリンクとパスワードの両方が必要です。',
 	anyoneWithLink:
 		'このリンク全体を知っている人なら誰でも1回だけ開けます。受け取る人にだけ共有してください。',
+	terminalSummary: 'ターミナルで開く',
+	terminalNote: 'リンクはシェルの履歴に残りますが、一度開くと使えなくなります。',
 	recipientLinkOnlyOriginal:
 		'受け取る人用のリンクは作成したときの画面でしか表示できません。保存したリンクを使うか、新しく作成してください。',
 	keepPrivate: 'この管理リンクは他の人に教えないでください',

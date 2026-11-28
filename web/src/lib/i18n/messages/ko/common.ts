@@ -23,6 +23,11 @@ export const common: typeof source = {
 		copied: '복사했어요',
 		copyFailed: '복사할 수 없어요. 위 링크를 선택해서 복사해 주세요.'
 	},
+	terminal: {
+		copyCommand: '터미널 명령 복사',
+		needsCli: 'flick CLI가 필요해요',
+		installGuide: '설치 안내'
+	},
 	share: {
 		shareLink: '링크 공유',
 		failed: '공유하지 못했어요. 링크를 복사하거나 QR 코드를 써 주세요.'

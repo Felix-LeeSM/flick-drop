@@ -4,6 +4,7 @@ import { onDestroy, onMount } from 'svelte';
 import LockStageCard from '#lib/components/LockStageCard.svelte';
 import PipePendingList from '#lib/components/PipePendingList.svelte';
 import QrModal from '#lib/components/QrModal.svelte';
+import TerminalCommand from '#lib/components/TerminalCommand.svelte';
 import { Button } from '#lib/components/ui/button/index.js';
 import { formatPipeCode } from '#lib/crypto/pipe.js';
 import { t } from '#lib/i18n/index.js';
@@ -161,7 +162,7 @@ let directReceiveUrl = $derived(
 );
 </script>
 
-<div class="grid gap-4">
+<div class="grid grid-cols-[minmax(0,1fr)] gap-4">
 	{#if showStage}
 		<LockStageCard
 			mode="lock"
@@ -292,6 +293,8 @@ let directReceiveUrl = $derived(
 					{t().live.waiting.cancel}
 				</Button>
 			</div>
+
+			<TerminalCommand summary={t().live.waiting.terminalSummary} command={`flick open ${directReceiveUrl}`} id="pipe-terminal-command" />
 
 			<aside class="rounded-lg bg-muted/40 px-3.5 py-2.5 text-left text-xs text-muted-foreground">
 				<p class="leading-relaxed">

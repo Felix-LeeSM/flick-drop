@@ -31,6 +31,9 @@ export const request = {
 		headingUnavailable: 'Request unavailable',
 		headingReady: 'Send a secret',
 		intro: 'Only the requester can open what you send.',
+		terminalSummary: 'Send from a terminal',
+		terminalNote:
+			'Replace secret.txt with the file to send. Never type the secret itself into the command; shell history keeps it.',
 		resumed:
 			'What you were sending was lost when you left or reloaded. It may already have arrived.',
 		acceptedBody: 'Only the requester can open it.',

@@ -17,6 +17,7 @@ import CredentialForm from '#lib/components/CredentialForm.svelte';
 import DeliveryFrame from '#lib/components/DeliveryFrame.svelte';
 import RemainingTime from '#lib/components/RemainingTime.svelte';
 import SecretTypeSelector from '#lib/components/SecretTypeSelector.svelte';
+import TerminalCommand from '#lib/components/TerminalCommand.svelte';
 import { Button } from '#lib/components/ui/button/index.js';
 import { Input } from '#lib/components/ui/input/index.js';
 import { Label } from '#lib/components/ui/label/index.js';
@@ -38,7 +39,7 @@ import {
 import { t } from '#lib/i18n/index.js';
 import { getLocale } from '#lib/i18n/locale.svelte.js';
 import { remainingSecondsFrom } from '#lib/lifetime.js';
-import { submissionFromFragment } from '#lib/state/request-links.js';
+import { submissionFromFragment, submissionUrl } from '#lib/state/request-links.js';
 import {
 	type AttemptOutcome,
 	cancelRequestUpload,
@@ -84,6 +85,7 @@ let memoKey = '';
 let requesterNote = $state('');
 let publicKey: string | null = null;
 let pending = $state<Submission | null>(null);
+let submitLink = $state('');
 let controller: AbortController | null = null;
 let alive = false;
 let configured = false;
@@ -547,6 +549,13 @@ onMount(() => {
 		token = link.token;
 		fingerprint = link.fingerprint;
 		memoKey = link.memoKey ?? '';
+		submitLink = submissionUrl(
+			location.origin,
+			requestId,
+			link.token,
+			link.fingerprint,
+			link.memoKey
+		);
 		void load();
 	} else {
 		phase = 'invalid';
@@ -558,6 +567,7 @@ onMount(() => {
 		alive = false;
 		controller?.abort();
 		clear();
+		submitLink = '';
 	};
 	// BFCache keeps this cleared document alive; a reload must not replay its lost attempt.
 	const resume = (event: PageTransitionEvent) => {
@@ -632,6 +642,10 @@ onMount(() => {
 			{#if mode === 'file'}<p class="text-sm text-muted-foreground">{t().request.submit.fileLimit(formatBytes(limits.maxFileBytes))}</p>{/if}
 			<Button type="submit" size="cta" disabled={busy}>{busy ? t().request.submit.encrypting : t().request.submit.submit}</Button>
 		</form>
+		{#if submitLink}
+			<!-- The secret goes in by file, never argv, so shell history keeps only the one-time link. -->
+			<TerminalCommand summary={t().request.submit.terminalSummary} command={`flick submit '${submitLink}' -file secret.txt`} id="submit-terminal-command" note={t().request.submit.terminalNote} />
+		{/if}
 	{:else if phase === 'loading'}
 		<p role="status">{busy ? t().request.submit.loading : t().request.shared.statusUnknown}</p>
 		<Button variant="outline" disabled={busy} onclick={() => { void load(); }}>{t().request.submit.retryLoading}</Button>
