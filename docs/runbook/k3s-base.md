@@ -230,4 +230,9 @@ do not use an unchecked `kubectl rollout undo` or reapply an older overlay that
 restores a worker without acknowledgement support.
 
 Production deployments require HTTPS at the ingress. The sample
-`flick.localhost` host is for local or tutorial use only.
+`flick.localhost` host is for local or tutorial use only. Flick refuses plain
+`http://` on any host other than `localhost`, `*.localhost`, or a loopback IP:
+the web app shows an "Open this over https://." page in place of every screen
+(`web/src/lib/components/InsecureOriginPage.svelte`), and the `flick` CLI
+refuses the server URL and links (`internal/flickcli/link.go:RequireSecureTransport`).
+Set `FLICK_PUBLIC_BASE_URL` and `PUBLIC_FLICK_API_BASE_URL` to `https://` origins.

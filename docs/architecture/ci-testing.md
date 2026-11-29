@@ -256,7 +256,7 @@ server. The current suites are:
 | `OpenSecretPage.browser.mjs` | Recipient open page (described above). |
 | `RequestPages.browser.mjs` | Request flow (see [Request browser flow](#request-browser-flow)). |
 | `RequestUpload.browser.mjs` | Large request uploads (see [Large request uploads](#large-request-uploads)). |
-| `UnsupportedBrowser.browser.mjs` | The update notice for browsers missing a required feature, and its absence in a current browser. |
+| `UnsupportedBrowser.browser.mjs` | The update notice for browsers missing a required feature, and its absence in a current browser; the "Open this over https://." page that replaces every screen when `window.isSecureContext` is false and `crypto.subtle` is missing (including a `#code=` live link, which must not open the receive dialog), with no API call, its title, its `https://` link, and its fit at 320px with 150% text. |
 
 ### Local Web Check, Formatting, and 150% Layout Notes
 

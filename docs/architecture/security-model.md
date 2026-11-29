@@ -376,6 +376,27 @@ Production deployments require HTTPS at the ingress. Internal cluster traffic
 may start as plain HTTP protected by namespace boundaries and internal tokens,
 but this is not a substitute for public TLS.
 
+Clients refuse plain HTTP to a remote host, using the browser's secure-context
+rule: `https://` anywhere, `http://` only for `localhost`, `*.localhost`, and
+loopback IPs. Over plain HTTP a network attacker can swap the web app's code and
+read the `access_proof` and request tokens sent to the API.
+
+- Web: the browser hides `crypto.subtle` outside a secure context, but
+  `age-encryption` hybrid recipients (`MLKEM768X25519` from
+  `@noble/post-quantum`) run in pure JS, so passphrase-free links would still be
+  created and opened. `web/src/routes/+layout.svelte` therefore renders
+  `web/src/lib/components/InsecureOriginPage.svelte` in place of every page when
+  `window.isSecureContext` is false. That page calls no API and links to the same
+  address over `https://`.
+- CLI: `internal/flickcli/link.go:RequireSecureTransport` refuses the server URL
+  (`-server`, `FLICK_SERVER`), `-share-url`, every link the CLI reads, and a
+  redirect onto plain HTTP (`internal/flickcli/client.go:refuseInsecureRedirect`).
+  `*.localhost` is accepted by name; unlike a browser, Go resolves it through the
+  system resolver.
+
+Both checks stop a deployment that forgot TLS. They are no defense against an
+attacker who already serves altered code, which only TLS at the ingress prevents.
+
 ## Web Response Headers
 
 The web app is a static SPA served by nginx (`web/nginx.conf`). Because the

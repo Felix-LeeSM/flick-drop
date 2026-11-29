@@ -1,14 +1,18 @@
 <script lang="ts">
 import './layout.css';
 import favicon from '#lib/assets/favicon.svg';
+import InsecureOriginPage from '#lib/components/InsecureOriginPage.svelte';
 import { initializeLocale } from '#lib/i18n/locale.svelte.js';
 import { initializeTheme } from '#lib/state/theme.js';
+import { browser } from '$app/env';
 
 let { children } = $props();
 
 initializeTheme();
 // Before any page mounts: a child's onMount runs before this layout's and would capture English.
 initializeLocale();
+// age's hybrid recipients run in pure JS without crypto.subtle, so the browser alone does not stop crypto on an http:// page the network can rewrite.
+const insecure = browser && !window.isSecureContext;
 </script>
 
 <svelte:head>
@@ -30,4 +34,8 @@ initializeLocale();
 	</script>
 </svelte:head>
 
-{@render children()}
+{#if insecure}
+	<InsecureOriginPage />
+{:else}
+	{@render children()}
+{/if}

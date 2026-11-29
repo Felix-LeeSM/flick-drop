@@ -1,6 +1,9 @@
 package flickcli
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +124,19 @@ func TestBuildShareLinkOmitsKeyForModelA(t *testing.T) {
 	}
 }
 
+func TestClientRefusesARedirectToPlainHTTPOnARemoteHost(t *testing.T) {
+	withTimeout(t, time.Minute)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://flick.invalid"+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer origin.Close()
+
+	err := NewClient(origin.URL, origin.Client()).FinalizeSecret(context.Background(), "abc")
+	if err == nil || !strings.Contains(err.Error(), `redirect to "http://flick.invalid" uses plain http://`) {
+		t.Fatalf("err = %v, want the remote http:// redirect refused", err)
+	}
+}
+
 // 잘못된 scheme은 고칠 방법을 말하고, 키가 든 fragment는 오류에 싣지 않는다.
 func TestLinkSchemeErrorsNameTheFixAndHideTheFragment(t *testing.T) {
 	withTimeout(t, time.Minute)
@@ -151,6 +167,9 @@ func TestLinkSchemeErrorsNameTheFixAndHideTheFragment(t *testing.T) {
 		{"scheme only inside the query", "share", "flick.example/s/abc?next=https://x#key=" + key, []string{"no scheme"}},
 		{"share with a bad escape", "share", "https://flick.example/s/abc%zz#key=" + key, []string{"not a valid URL"}},
 		{"request link given to open", "share", "https://flick.example/r/req1#submit=" + key + "&fp=x", []string{"/s/<id>"}},
+		{"share over remote http", "share", "http://flick.example/s/abc123#key=" + key, []string{"plain http://", "https://"}},
+		{"live over remote http", "live", "http://192.168.0.10/#code=305817", []string{"plain http://"}},
+		{"retrieval over remote http", "retrieval", "http://flick.example/r/req1/receive#receive=tok&key=" + key, []string{"plain http://"}},
 		{"live code after a key", "live", "ftp://flick.example/s/abc#key=" + key + "#code=305817", []string{"ftp://"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

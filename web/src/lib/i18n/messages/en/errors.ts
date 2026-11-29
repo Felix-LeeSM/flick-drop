@@ -32,5 +32,14 @@ export const errors = {
 		failedBody:
 			'An unexpected error interrupted this page. Starting over from the front page is usually enough.',
 		cta: 'Create a one-time link'
+	},
+	insecure: {
+		title: 'Needs a secure address',
+		label: 'not https',
+		heading: 'Open this over https://.',
+		body: 'This page arrived over plain http://, so anyone on the network could change it on the way. Flick will not create or open anything here.',
+		operator:
+			'If you run this server, put it behind HTTPS. Plain http:// works only on this computer (localhost).',
+		cta: 'Try the https:// address'
 	}
 };

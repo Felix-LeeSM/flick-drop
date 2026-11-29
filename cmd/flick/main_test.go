@@ -324,6 +324,9 @@ func TestNormalizeServerAddsHTTPSToABareHost(t *testing.T) {
 		"flick.example:8443":        "https://flick.example:8443",
 		" https://flick.example/ ":  "https://flick.example",
 		"http://localhost:8080":     "http://localhost:8080",
+		"http://flick.localhost":    "http://flick.localhost",
+		"http://127.0.0.1:8080":     "http://127.0.0.1:8080",
+		"http://[::1]:8080":         "http://[::1]:8080",
 		"https://flick.example/app": "https://flick.example/app",
 	} {
 		if got, err := normalizeServer(raw); err != nil || got != want {
@@ -331,15 +334,29 @@ func TestNormalizeServerAddsHTTPSToABareHost(t *testing.T) {
 		}
 	}
 	for raw, says := range map[string]string{
-		"":                    "has no host",
-		"ftp://flick.example": "starts with ftp://; a server URL starts with https:// or http://",
-		"https://":            "has no host",
-		"http:///path":        "has no host",
+		"":                     "has no host",
+		"ftp://flick.example":  "starts with ftp://; a server URL starts with https:// or http://",
+		"https://":             "has no host",
+		"http:///path":         "has no host",
+		"http://flick.example": "plain http://",
+		"http://192.168.0.10":  "plain http://",
 	} {
 		got, err := normalizeServer(raw)
 		if err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("normalizeServer(%q) = %q, %v; want an error saying %q", raw, got, err, says)
 		}
+	}
+}
+
+func TestCheckShareURLRefusesPlainHTTPToARemoteHost(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	for _, raw := range []string{"", "https://flick.example", "http://localhost:5173"} {
+		if err := checkShareURL(raw); err != nil {
+			t.Errorf("checkShareURL(%q) = %v; want nil", raw, err)
+		}
+	}
+	if err := checkShareURL("http://flick.example"); err == nil || !strings.Contains(err.Error(), "plain http://") {
+		t.Errorf("checkShareURL(remote http) = %v; want a plain http:// refusal", err)
 	}
 }
 
@@ -358,7 +375,7 @@ func TestServerFlagTakesEitherNameButNotBoth(t *testing.T) {
 	if got, err := parse("-server", "a.example"); err != nil || got != "https://a.example" {
 		t.Errorf("-server = %q, %v", got, err)
 	}
-	if got, err := parse("-url", "http://b.example"); err != nil || got != "http://b.example" {
+	if got, err := parse("-url", "http://b.localhost"); err != nil || got != "http://b.localhost" {
 		t.Errorf("-url = %q, %v", got, err)
 	}
 	if got, err := parse(); err != nil || got != defaultAPIURL {

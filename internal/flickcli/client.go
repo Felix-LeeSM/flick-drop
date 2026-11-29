@@ -35,7 +35,25 @@ func NewClient(baseURL string, httpClient *http.Client) *Client {
 		// Matches the API's 30-minute open stream limit.
 		httpClient = &http.Client{Timeout: 30 * time.Minute}
 	}
-	return &Client{baseURL: strings.TrimRight(baseURL, "/"), http: httpClient}
+	guarded := *httpClient
+	guarded.CheckRedirect = refuseInsecureRedirect(httpClient.CheckRedirect)
+	return &Client{baseURL: strings.TrimRight(baseURL, "/"), http: &guarded}
+}
+
+// An https:// server must not redirect a request carrying an access proof or token onto plain HTTP.
+func refuseInsecureRedirect(next func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if err := RequireSecureTransport(req.URL, req.URL.Scheme+"://"+req.URL.Host, "redirect to"); err != nil {
+			return err
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
 }
 
 func (c *Client) BaseURL() string { return c.baseURL }
