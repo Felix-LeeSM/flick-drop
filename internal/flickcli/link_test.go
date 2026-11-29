@@ -124,7 +124,6 @@ func TestBuildShareLinkOmitsKeyForModelA(t *testing.T) {
 	}
 }
 
-// 잘못된 scheme은 고칠 방법을 말하고, 키가 든 fragment는 오류에 싣지 않는다.
 func TestClientRefusesARedirectToPlainHTTPOnARemoteHost(t *testing.T) {
 	withTimeout(t, time.Minute)
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +137,7 @@ func TestClientRefusesARedirectToPlainHTTPOnARemoteHost(t *testing.T) {
 	}
 }
 
+// 잘못된 scheme은 고칠 방법을 말하고, 키가 든 fragment는 오류에 싣지 않는다.
 func TestLinkSchemeErrorsNameTheFixAndHideTheFragment(t *testing.T) {
 	withTimeout(t, time.Minute)
 	const key = "AGE-SECRET-KEY-PQ-1SECRETPART"
