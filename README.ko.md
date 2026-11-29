@@ -112,6 +112,7 @@ Flick은 관리형 데이터베이스 없이 작은 Kubernetes 클러스터나 O
 - **필수 구성:** `flick-web`(빌드한 SvelteKit 앱을 서빙하는 nginx), `flick-api`(Go HTTP API), `flick-worker`(Go 정리 워커), `nats`(NATS JetStream), PostgreSQL 17(`flick_api`, `flick_worker` 데이터베이스).
 - **선택 구성:** Valkey(실시간 전송을 쓰려면 필수), S3 호환 오브젝트 스토리지(없으면 파일 크기가 데이터베이스 인라인 한도인 1 MiB로 제한됨).
 - **컨테이너 이미지:** `docker.io/haradwaith/flick-api`, `flick-worker`, `flick-web`으로 배포되며 버전 또는 커밋 태그만 제공해요(`latest` 태그 없음).
+- **HTTPS 필수:** Flick은 HTTPS로 서비스하세요. `localhost`가 아닌 곳에서 `http://`로 접속하면 웹 앱은 모든 화면 대신 "https:// 주소로 열어 주세요." 안내만 보여 주고, `flick` CLI는 그 서버와 링크를 거부해요.
 - **매니페스트와 설정:** Kubernetes 매니페스트는 [`deploy/base`](deploy/base)에 있어요. [k3s 런북](docs/runbook/k3s-base.md)이나 [OCI Always Free 런북](docs/runbook/oci-free-tier.md)을 참고하고, 전체 환경 변수는 [`.env.example`](.env.example)과 [env-contract.md](docs/architecture/env-contract.md)에서 확인하세요.
 
 ## 저장소 경계

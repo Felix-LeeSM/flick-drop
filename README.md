@@ -112,6 +112,7 @@ Flick is designed to run on a small Kubernetes cluster or OCI Always Free resour
 - **Core components:** `flick-web` (nginx serving the built SvelteKit app), `flick-api` (Go HTTP API), `flick-worker` (Go cleanup worker), `nats` (NATS JetStream), and PostgreSQL 17 (`flick_api` and `flick_worker` databases).
 - **Optional components:** Valkey (required for live transfer) and S3-compatible object storage (without it, file uploads are limited to the 1 MiB inline database limit).
 - **Container images:** Published as `docker.io/haradwaith/flick-api`, `flick-worker`, and `flick-web`, tagged by version or commit (no `latest` tag).
+- **HTTPS required:** Serve Flick over HTTPS. On plain `http://` other than `localhost`, the web app shows an "Open this over https://." page in place of every screen, and the `flick` CLI refuses the server and its links.
 - **Manifests & configuration:** Kubernetes manifests live in [`deploy/base`](deploy/base). Follow the [k3s runbook](docs/runbook/k3s-base.md) or [OCI Free Tier runbook](docs/runbook/oci-free-tier.md), and see [`.env.example`](.env.example) and [env-contract.md](docs/architecture/env-contract.md) for all settings.
 
 ## Repository Boundary
