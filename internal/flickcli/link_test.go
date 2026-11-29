@@ -1,6 +1,9 @@
 package flickcli
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +125,19 @@ func TestBuildShareLinkOmitsKeyForModelA(t *testing.T) {
 }
 
 // 잘못된 scheme은 고칠 방법을 말하고, 키가 든 fragment는 오류에 싣지 않는다.
+func TestClientRefusesARedirectToPlainHTTPOnARemoteHost(t *testing.T) {
+	withTimeout(t, time.Minute)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://flick.invalid"+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer origin.Close()
+
+	err := NewClient(origin.URL, origin.Client()).FinalizeSecret(context.Background(), "abc")
+	if err == nil || !strings.Contains(err.Error(), `redirect to "http://flick.invalid" uses plain http://`) {
+		t.Fatalf("err = %v, want the remote http:// redirect refused", err)
+	}
+}
+
 func TestLinkSchemeErrorsNameTheFixAndHideTheFragment(t *testing.T) {
 	withTimeout(t, time.Minute)
 	const key = "AGE-SECRET-KEY-PQ-1SECRETPART"

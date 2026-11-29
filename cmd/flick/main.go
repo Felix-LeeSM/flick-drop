@@ -49,8 +49,8 @@ Flags may go before or after the text or the link, in any order:
 
 Point every command at your server once, or per command with -server:
   export FLICK_SERVER=flick.example
-A bare host means https://. Plain http:// works only for localhost, the way a
-browser runs Flick's encryption only on https:// or localhost pages.
+A bare host means https://. Plain http:// works only for localhost, the same
+hosts where the web app runs.
 
 Run "flick send" with nothing to send and it asks for the secret, its lifetime,
 and whether to protect it with a passphrase, one at a time.
