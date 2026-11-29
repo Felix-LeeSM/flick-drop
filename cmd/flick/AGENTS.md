@@ -68,6 +68,11 @@ Encryption, HTTP calls, and share-link handling belong in
 - `cmd/flick/main.go:normalizeServer` gives a value without a scheme
   (`flick.example`, `flick.example:8443`) `https://`, so a typed host never
   sends a secret over plain HTTP; `http://` must be written out.
+- `internal/flickcli/link.go:RequireSecureTransport` refuses `http://` to any
+  host other than `localhost`, `*.localhost`, or a loopback IP, the same rule
+  a browser applies before exposing `crypto.subtle`. It runs on `-server`,
+  `FLICK_SERVER`, `-share-url` (`cmd/flick/main.go:checkShareURL`), and every
+  link `internal/flickcli/link.go:parseLinkURL` reads.
 - `flick open`, `flick submit`, and `flick receive` take the server from the
   link's origin when `-server` is absent, and that includes a
   `<server>/#code=<code>` link.

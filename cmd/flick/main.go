@@ -49,7 +49,8 @@ Flags may go before or after the text or the link, in any order:
 
 Point every command at your server once, or per command with -server:
   export FLICK_SERVER=flick.example
-A bare host means https://; write http:// explicitly for a plain-HTTP server.
+A bare host means https://. Plain http:// works only for localhost, the way a
+browser runs Flick's encryption only on https:// or localhost pages.
 
 Run "flick send" with nothing to send and it asks for the secret, its lifetime,
 and whether to protect it with a passphrase, one at a time.
@@ -186,6 +187,9 @@ func runSend(ctx context.Context, args []string) error {
 		return errors.New("-confirm applies only to -live")
 	}
 
+	if err := checkShareURL(*shareURL); err != nil {
+		return err
+	}
 	opts := flickcli.SendOptions{TTL: *ttl, ShareOrigin: *shareURL}
 	wantPassphrase := *askPassphrase
 
@@ -440,6 +444,9 @@ func runRequest(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if err := checkShareURL(*shareURL); err != nil {
+		return err
+	}
 	result, err := flickcli.CreateRequest(ctx, newClient(server), flickcli.RequestOptions{
 		TTL:         *ttl,
 		Note:        *note,
@@ -1017,7 +1024,22 @@ func normalizeServer(raw string) (string, error) {
 	case parsed.Host == "":
 		return "", fmt.Errorf("server %q has no host; give one like https://flick.example", raw)
 	}
+	if err := flickcli.RequireSecureTransport(parsed, raw, "server"); err != nil {
+		return "", err
+	}
 	return strings.TrimRight(server, "/"), nil
+}
+
+// The recipient opens a -share-url link in a browser, which runs no crypto on a remote http:// page.
+func checkShareURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("-share-url %q is not a valid URL", raw)
+	}
+	return flickcli.RequireSecureTransport(parsed, raw, "-share-url")
 }
 
 func newClient(server string) *flickcli.Client {

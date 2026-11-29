@@ -3,6 +3,7 @@ package flickcli
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 
@@ -88,7 +89,28 @@ func parseLinkURL(raw, shown, kind string) (*url.URL, error) {
 	if parsed.Host == "" {
 		return nil, fmt.Errorf("%s %q has no host; it should look like https://flick.example/…", kind, shown)
 	}
+	if err := RequireSecureTransport(parsed, shown, kind); err != nil {
+		return nil, err
+	}
 	return parsed, nil
+}
+
+// RequireSecureTransport refuses plain HTTP to a remote host, mirroring the browser's
+// secure-context rule that keeps crypto.subtle off http:// pages other than loopback.
+func RequireSecureTransport(parsed *url.URL, shown, kind string) error {
+	if parsed.Scheme != "http" || isLoopbackHost(parsed.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("%s %q uses plain http:// to a remote host; use https:// (http:// works only for localhost)", kind, shown)
+}
+
+func isLoopbackHost(host string) bool {
+	host = strings.ToLower(host)
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func withoutFragment(raw string) string {

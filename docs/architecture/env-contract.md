@@ -25,7 +25,7 @@ Local development:
 | `FLICK_LOG_LEVEL` | Log verbosity (`debug`/`info`/`warn`/`error`; default `info`). |
 | `FLICK_LOG_FORMAT` | Log output format (`json` default, `text` for local dev). |
 | `FLICK_OTLP_ENDPOINT` | OpenTelemetry OTLP/HTTP collector URL for distributed tracing (full URL incl. scheme, e.g. `http://otel-collector:4318`). A URL without a path exports to `/v1/traces`; an explicit path, including `/`, is preserved. Empty (default) disables tracing — no collector dependency, zero overhead. Applies to both api and worker. |
-| `FLICK_PUBLIC_BASE_URL` | Public web origin. |
+| `FLICK_PUBLIC_BASE_URL` | Public web origin. Use `https://` outside `localhost`: the web app refuses to run on any other `http://` page (`web/src/lib/components/InsecureOriginPage.svelte`). |
 | `PUBLIC_FLICK_API_BASE_URL` | Browser-safe API base URL embedded in the web build. |
 | `PUBLIC_FLICK_MIN_TTL_SECONDS` | Browser-safe mirror of `FLICK_MIN_TTL_SECONDS` (client validation). Default must equal the Go const; `scripts/ci/ttl-drift.sh` enforces it. |
 | `PUBLIC_FLICK_MAX_TTL_SECONDS` | Browser-safe mirror of `FLICK_MAX_TTL_SECONDS` (client validation). Default must equal the Go const; `scripts/ci/ttl-drift.sh` enforces it. |
@@ -123,7 +123,7 @@ machine, not by any server process.
 
 | Variable | Purpose |
 | --- | --- |
-| `FLICK_SERVER` | Server URL for `flick send` (also `-live`) and `flick request`. `flick open`, `flick submit`, and `flick receive` with a full link — a `<server>/#code=<code>` live link included — use that link's origin (`cmd/flick/main.go` `runOpen`, `runSubmit`, `runReceive`), and `flick open` with a bare secret ID or 6-digit code falls back to this URL. A value without a scheme gets `https://`; `http://` must be written out (`cmd/flick/main.go:normalizeServer`). The `-server` flag (older name `-url`) overrides all of it; when neither is set the CLI uses its built-in default `http://localhost:8080`. |
+| `FLICK_SERVER` | Server URL for `flick send` (also `-live`) and `flick request`. `flick open`, `flick submit`, and `flick receive` with a full link — a `<server>/#code=<code>` live link included — use that link's origin (`cmd/flick/main.go` `runOpen`, `runSubmit`, `runReceive`), and `flick open` with a bare secret ID or 6-digit code falls back to this URL. A value without a scheme gets `https://`; `http://` must be written out and is accepted only for `localhost`, `*.localhost`, and loopback IPs (`cmd/flick/main.go:normalizeServer`, `internal/flickcli/link.go:RequireSecureTransport`). The `-server` flag (older name `-url`) overrides all of it; when neither is set the CLI uses its built-in default `http://localhost:8080`. |
 | `FLICK_URL` | The cli/v0.3.0 name of `FLICK_SERVER`, read only when `FLICK_SERVER` is unset (`cmd/flick/main.go:defaultServer`). |
 | `FLICK_PASSPHRASE` | Passphrase for non-interactive use instead of a terminal prompt. Set but empty is an error. The passphrase stays on the client and is never sent to the API. |
 
