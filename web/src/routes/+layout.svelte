@@ -11,7 +11,7 @@ let { children } = $props();
 initializeTheme();
 // Before any page mounts: a child's onMount runs before this layout's and would capture English.
 initializeLocale();
-// age falls back to pure JS without crypto.subtle, so the browser alone does not stop crypto on an http:// page the network can rewrite.
+// age's hybrid recipients run in pure JS without crypto.subtle, so the browser alone does not stop crypto on an http:// page the network can rewrite.
 const insecure = browser && !window.isSecureContext;
 </script>
 
