@@ -45,3 +45,38 @@ test('a current browser sees no unsupported-browser notice', async () => {
 		await page.close();
 	}
 });
+
+// 비-loopback http:// 페이지는 isSecureContext가 false다. age는 crypto.subtle 없이도 순수 JS로 돌기 때문에 앱이 직접 막아야 한다.
+for (const path of ['/', '/s/anything']) {
+	test(`an http:// page outside localhost (${path}) creates and opens nothing and points to https://`, async () => {
+		const page = await browser.newPage({ viewport: { width: 320, height: 640 } });
+		const apiCalls = [];
+		try {
+			await page.addInitScript(() => {
+				Object.defineProperty(window, 'isSecureContext', { value: false });
+				document.documentElement.style.fontSize = '150%';
+			});
+			page.on('request', (request) => {
+				if (new URL(request.url()).pathname.startsWith('/api/')) {
+					apiCalls.push(request.url());
+				}
+			});
+			await page.goto(`${baseUrl}${path}?q=1#key=fragment`);
+			const notice = page.getByRole('alert').filter({ hasText: 'Open this over https://.' });
+			await notice.waitFor();
+			const link = notice.getByRole('link', { name: 'Try the https:// address' });
+			assert.equal(
+				await link.getAttribute('href'),
+				`https://${new URL(baseUrl).host}${path}?q=1#key=fragment`
+			);
+			assert.equal(await page.getByLabel('Message', { exact: true }).count(), 0);
+			assert.equal(await page.getByRole('button', { name: 'Open', exact: true }).count(), 0);
+			assert.deepEqual(apiCalls, []);
+			assert.ok(
+				await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+			);
+		} finally {
+			await page.close();
+		}
+	});
+}
