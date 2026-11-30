@@ -121,7 +121,7 @@ than a Go SQLite driver.
 ## Valkey
 
 ```text
-Client: github.com/redis/go-redis/v9 (pure Go; v9.22 — v9.23 requires Go 1.26)
+Client: github.com/redis/go-redis/v9 (pure Go; v9.24)
 Persistence: none (`--save "" --appendonly no`)
 ```
 
