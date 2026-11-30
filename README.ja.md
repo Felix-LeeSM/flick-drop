@@ -55,7 +55,7 @@ flick version
 
 **Windows：** 同じリリースから`flick_<version>_windows_amd64.tar.gz`と`SHA256SUMS`をダウンロードし、`Get-FileHash flick_<version>_windows_amd64.tar.gz -Algorithm SHA256`で検証したあと、`flick.exe`を`PATH`の通った場所へ配置してください。
 
-**ソースからビルド（Go 1.25以降）：**
+**ソースからビルド（Go 1.26以降）：**
 
 ```bash
 go install github.com/Felix-LeeSM/flick-drop/cmd/flick@latest

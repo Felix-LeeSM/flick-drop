@@ -55,7 +55,7 @@ flick version
 
 **Windows:** 같은 릴리스에서 `flick_<version>_windows_amd64.tar.gz`와 `SHA256SUMS`를 내려받고 `Get-FileHash flick_<version>_windows_amd64.tar.gz -Algorithm SHA256`으로 검증한 뒤, 압축을 풀어 `flick.exe`를 `PATH` 경로에 두세요.
 
-**소스에서 빌드 (Go 1.25 이상):**
+**소스에서 빌드 (Go 1.26 이상):**
 
 ```bash
 go install github.com/Felix-LeeSM/flick-drop/cmd/flick@latest
