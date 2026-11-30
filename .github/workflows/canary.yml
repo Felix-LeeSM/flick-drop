@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-go@v5
         if: ${{ !cancelled() }}
         with:
-          go-version: "1.25.11"
+          go-version: "1.26.11"
 
       - name: Build flick CLI
         id: build

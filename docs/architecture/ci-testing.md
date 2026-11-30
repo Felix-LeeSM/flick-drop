@@ -414,7 +414,7 @@ through `scripts/ci/all.sh`. It reuses the MinIO services in `compose.yaml` with
 a unique Compose project and a dynamically allocated loopback port.
 Because the official community registry images are unavailable, the script
 builds `scripts/ci/Dockerfile.minio` from pinned official MinIO and mc source
-commits with Go 1.25.11; the image override applies only to the test project.
+commits with Go 1.26.11; the image override applies only to the test project.
 The cold build is bounded by the `Repo checks` job's 30-minute timeout.
 The script waits for readiness with a 60-second retry window, creates the test bucket, and runs
 `go test -count=1 -timeout 2m -v -tags integration ./internal/storage/ ./internal/requests/`.

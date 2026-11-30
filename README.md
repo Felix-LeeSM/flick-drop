@@ -55,7 +55,7 @@ flick version
 
 **Windows:** Download `flick_<version>_windows_amd64.tar.gz` and `SHA256SUMS`, verify with `Get-FileHash flick_<version>_windows_amd64.tar.gz -Algorithm SHA256`, and place `flick.exe` on `PATH`.
 
-**From source (Go 1.25+):**
+**From source (Go 1.26+):**
 
 ```bash
 go install github.com/Felix-LeeSM/flick-drop/cmd/flick@latest
