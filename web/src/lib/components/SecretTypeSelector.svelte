@@ -90,7 +90,7 @@ function tabKeydown(event: KeyboardEvent): void {
 	>
 		<div class="relative flex min-w-max gap-4 px-1">
 			<span
-				class="absolute -bottom-px left-0 h-0.5 bg-primary transition-[transform,width] duration-300 ease-out motion-reduce:transition-none"
+				class="absolute bottom-0 left-0 h-0.5 bg-primary transition-[transform,width] duration-300 ease-out motion-reduce:transition-none"
 				style="transform: translateX({underline.x}px); width: {underline.w}px;"
 				aria-hidden="true"
 			></span>
