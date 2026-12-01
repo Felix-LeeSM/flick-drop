@@ -637,6 +637,10 @@ for (const width of [375, 1280]) {
 						await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
 						true
 					);
+					assert.equal(
+						await typeTablist(page).evaluate((list) => list.scrollHeight <= list.clientHeight),
+						true
+					);
 				}
 			}
 		} finally {
