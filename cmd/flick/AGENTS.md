@@ -81,6 +81,10 @@ Encryption, HTTP calls, and share-link handling belong in
   (`cmd/flick/main.go:clientVersion`), which
   `internal/httpapi/pipedevice.go:pipeDeviceLabel` shows the live sender as
   `Flick CLI`.
+- Tests never reach a real server: `cmd/flick/main_test.go:TestMain` sets
+  `FLICK_SERVER=http://127.0.0.1:1` (a closed port) and unsets `FLICK_URL`, so
+  a test that omits `-server` fails locally; a test that needs a server passes
+  an `httptest` URL with `-server` or `t.Setenv("FLICK_SERVER", ...)`.
 
 ## Input rules
 

@@ -25,6 +25,13 @@ import (
 	"github.com/Felix-LeeSM/flick-drop/internal/flickcli"
 )
 
+// A test that forgets -server must hit a closed port, never the developer's $FLICK_SERVER or localhost:8080.
+func TestMain(m *testing.M) {
+	os.Setenv("FLICK_SERVER", "http://127.0.0.1:1")
+	os.Unsetenv("FLICK_URL")
+	os.Exit(m.Run())
+}
+
 // mustSeal encrypts plaintext the way a sender does, to a recipient string. It
 // may run off the test goroutine, where t.Fatal must not be called.
 func mustSeal(recipient, plaintext string) []byte {
