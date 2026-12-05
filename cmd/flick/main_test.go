@@ -261,8 +261,9 @@ func TestReadTextEnforcesInlineLimit(t *testing.T) {
 	})
 
 	withStdin(t, strings.Repeat("b", 11), func() {
-		if _, err := readText(nil, 10); err == nil {
-			t.Error("accepted stdin text over limit")
+		_, err := readText(nil, 10)
+		if err == nil || !strings.Contains(err.Error(), "-file -") {
+			t.Errorf("stdin text over limit: err = %v, want one telling to resend with -file -", err)
 		}
 	})
 }
