@@ -67,6 +67,13 @@ makes. Process and release rules for the CLI stay in `cmd/flick/AGENTS.md`.
   (`cmd/flick/main.go:openFileInput`). `-name` sets the file name the
   recipient sees (default: the path's base name, or `stdin` for `-file -`)
   and is refused without `-file` (`cmd/flick/main.go:errNameWithoutFile`).
+- `flick send -generate-passphrase` protects the secret with
+  `internal/clientcrypto/passphrase.go:GeneratePassphrase` (80 bits, the shape
+  of `web/src/lib/crypto/passphrase.ts:generatePassphrase`) and prints it on
+  stderr as `Passphrase: …`, never on stdout beside the link; under `-json`
+  the one stdout object carries it as `"passphrase"`. It is refused together
+  with `FLICK_PASSPHRASE` and with `-live`, and like a typed passphrase it is
+  settled before any request (`cmd/flick/main.go:runSend`).
 - `flick send -credential <path|->` sends a structured credential as JSON
   validated against `contracts/credential-payload.schema.json`
   (`internal/flickcli/credential.go:ParseCredentialInput`); an invalid payload

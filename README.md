@@ -76,6 +76,7 @@ printf '%s' "$TOKEN" | flick send   # piped text is sent byte-exact; echo would 
 
 # Passphrase-protected or file delivery
 flick send -passphrase -ttl 24h "the database password"
+flick send -generate-passphrase "the database password"   # generates an 80-bit passphrase and prints it on stderr
 flick send -file ./credentials.json -ttl 30m
 
 # Structured credential (the web's login/card/identity/custom forms), as JSON

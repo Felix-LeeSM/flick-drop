@@ -8,7 +8,7 @@ okf_version: "0.2"
 * [.agents Guide](.agents/AGENTS.md) - Policy for repo-owned agent skills, PR review subagent contract, and keeping workflow rules in directory-local guides.
 * [.github Guide](.github/AGENTS.md) - GitHub Actions workflow boundaries, branch protection, synthetic canary budget, and metadata-only review gate policy.
 * [cmd Guide](cmd/AGENTS.md) - Rules for executable entrypoints under cmd/, keeping main.go thin and delegating domain logic to internal packages.
-* [cmd/flick Guide](cmd/flick/AGENTS.md) - Entrypoint rules, input/passphrase security, default host policy, and release workflow for the flick CLI client.
+* [cmd/flick Guide](cmd/flick/AGENTS.md) - Entrypoint rules, default host policy, a pointer to docs/architecture/cli-input.md for input and passphrase rules, and release workflow for the flick CLI client.
 * [cmd/flick-api Guide](cmd/flick-api/AGENTS.md) - Process bootstrap order, database ownership, and directory rules for the flick-api HTTP server entrypoint.
 * [cmd/flick-worker Guide](cmd/flick-worker/AGENTS.md) - Process bootstrap order, worker database ownership, and NATS consumer entrypoint rules for flick-worker.
 * [contracts Guide](contracts/AGENTS.md) - Ownership and security rules for shared HTTP OpenAPI, age format, credential payload, NATS event, and internal API contracts.

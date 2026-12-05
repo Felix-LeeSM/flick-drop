@@ -460,6 +460,93 @@ func TestPromptHiddenRefusesATerminalPathThatIsNotATerminal(t *testing.T) {
 	}
 }
 
+func TestSendGeneratePassphraseLocksTheSecretWithThePrintedPassphrase(t *testing.T) {
+	withTimeout(t, time.Minute)
+	var wrapped string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/secrets" {
+			http.NotFound(w, r)
+			return
+		}
+		var req flickcli.CreateSecretRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode create request: %v", err)
+		}
+		wrapped = req.WrappedIdentity
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"0123456789abcdef0123456789abcdef","expires_at":"2026-12-06T00:00:00Z"}`))
+	}))
+	defer server.Close()
+	unwraps := func(passphrase string) error {
+		raw, err := base64.StdEncoding.DecodeString(wrapped)
+		if err != nil {
+			return err
+		}
+		_, err = clientcrypto.UnwrapIdentity(raw, passphrase)
+		return err
+	}
+
+	stdout, stderr, err := captureOutput(t, func() error {
+		return run([]string{"send", "-generate-passphrase", "-json", "-server", server.URL, "db password"})
+	})
+	if err != nil {
+		t.Fatalf("run -json: %v (stderr %q)", err, stderr)
+	}
+	var result struct {
+		Link       string `json:"link"`
+		Model      string `json:"model"`
+		Passphrase string `json:"passphrase"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v (%q)", err, stdout)
+	}
+	if result.Model != "passphrase" || strings.Contains(result.Link, "#key=") {
+		t.Errorf("model %q link %q, want a passphrase link without a fragment key", result.Model, result.Link)
+	}
+	if err := unwraps(result.Passphrase); err != nil {
+		t.Errorf("-json passphrase %q does not unwrap the stored identity: %v", result.Passphrase, err)
+	}
+
+	stdout, stderr, err = captureOutput(t, func() error {
+		return run([]string{"send", "-generate-passphrase", "-server", server.URL, "db password"})
+	})
+	if err != nil {
+		t.Fatalf("run: %v (stderr %q)", err, stderr)
+	}
+	link := strings.TrimSuffix(stdout, "\n")
+	if strings.Contains(link, "\n") || !strings.HasPrefix(link, server.URL) {
+		t.Errorf("stdout = %q, want only the link", stdout)
+	}
+	_, printed, found := strings.Cut(stderr, "Passphrase: ")
+	printed, _, _ = strings.Cut(printed, "\n")
+	if !found {
+		t.Fatalf("stderr %q does not name the passphrase", stderr)
+	}
+	if strings.Contains(stdout, printed) {
+		t.Errorf("passphrase %q is on stdout %q", printed, stdout)
+	}
+	if err := unwraps(printed); err != nil {
+		t.Errorf("stderr passphrase %q does not unwrap the stored identity: %v", printed, err)
+	}
+}
+
+func TestSendGeneratePassphraseRefusesFlickPassphrase(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	t.Setenv("FLICK_PASSPHRASE", "typed elsewhere")
+	err := run([]string{"send", "-generate-passphrase", "-server", "http://localhost:1", "x"})
+	if err == nil || !strings.Contains(err.Error(), "FLICK_PASSPHRASE") {
+		t.Errorf("err = %v, want a refusal naming FLICK_PASSPHRASE", err)
+	}
+}
+
+func TestSendLiveRefusesGeneratePassphrase(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	err := run([]string{"send", "-live", "-generate-passphrase", "x"})
+	if err == nil || !strings.Contains(err.Error(), "-generate-passphrase applies to a stored link, not to -live") {
+		t.Errorf("err = %v, want -live to refuse -generate-passphrase", err)
+	}
+}
+
 func TestDefaultServerPrefersFlickServerOverItsOlderName(t *testing.T) {
 	withTimeout(t, 30*time.Second)
 	for _, tc := range []struct{ server, oldName, want string }{

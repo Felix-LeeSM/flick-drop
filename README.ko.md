@@ -76,6 +76,7 @@ printf '%s' "$TOKEN" | flick send   # 파이프 텍스트는 바이트 그대로
 
 # 비밀번호 설정 또는 파일 보내기
 flick send -passphrase -ttl 24h "the database password"
+flick send -generate-passphrase "the database password"   # 80비트 비밀번호를 만들어 stderr에 출력해요
 flick send -file ./credentials.json -ttl 30m
 
 # 구조화 자격 증명 (웹의 로그인/카드/신원/사용자 정의 폼), JSON으로

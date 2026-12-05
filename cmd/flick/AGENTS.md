@@ -1,7 +1,7 @@
 ---
 type: Agent Guide
 title: cmd/flick Guide
-description: Entrypoint rules, input/passphrase security, default host policy, and release workflow for the flick CLI client.
+description: Entrypoint rules, default host policy, a pointer to docs/architecture/cli-input.md for input and passphrase rules, and release workflow for the flick CLI client.
 tags: [agent-guide, go, cli]
 ---
 
@@ -28,9 +28,10 @@ process, not a service. It has no config file, no database, and no telemetry.
   prints one stderr line naming the new form; the main usage text lists them
   only once, at the bottom.
 - `flick send -live` (`cmd/flick/main.go:sendLive`) streams a live transfer
-  and refuses `-ttl`, `-passphrase`, and `-share-url`, which only a stored
-  link uses; `-confirm` without `-live` is refused too. The sender confirms
-  the receiver by its 3-digit number: interactive on a terminal,
+  and refuses `-ttl`, `-passphrase`, `-generate-passphrase`, and
+  `-share-url`, which only a stored link uses; `-confirm` without `-live` is
+  refused too. The sender confirms the receiver by its 3-digit number:
+  interactive on a terminal,
   `-confirm auto` (first waiting row) or `-confirm <nnn>` (that number) for
   scripts, and a refusal before `/init` when there is neither a terminal nor
   `-confirm`, so no room is burned. Its stdout is exactly the 6-digit code

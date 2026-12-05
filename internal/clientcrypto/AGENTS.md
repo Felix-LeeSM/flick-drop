@@ -19,6 +19,10 @@ Client-side encryption for non-browser clients. This is the Go mirror of
 - `access.go`: the Model A PBKDF2 access proof, checked against the
   `access_proof` vector in `tests/fixtures/client-crypto-vectors.json`.
 - `fragment.go`: the Model B identity in a share URL fragment (`#key=...`).
+- `passphrase.go`: `GeneratePassphrase`, the twin of
+  `web/src/lib/crypto/passphrase.ts:generatePassphrase` (Crockford base32,
+  four hyphen-joined groups of four, 80 bits), used by
+  `flick send -generate-passphrase`.
 - `requests.go`: request-link recipient handling, the twin of
   `web/src/lib/crypto/requests.ts` — canonical `age1pq1…` recipient parsing
   (`ParseRecipient`), the SHA-256 recipient fingerprint
