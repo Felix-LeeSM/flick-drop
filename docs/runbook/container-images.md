@@ -70,8 +70,8 @@ docker build -f web/Dockerfile -t flick-local/flick-web:dev web
 ## Web Build Arguments
 
 The web image is static. Browser-visible `PUBLIC_` values are embedded at build
-time; file size limits are not among them — the client fetches those at runtime
-from `GET /api/config` (see `web/src/lib/api/config.ts`).
+time, while file size limits are fetched at runtime from `GET /api/config`
+(see `web/src/lib/api/config.ts`).
 
 ```sh
 docker build \

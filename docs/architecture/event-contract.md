@@ -8,11 +8,9 @@ status: stable
 
 # Event Contract
 
-Flick uses NATS JetStream for API to worker jobs.
+Flick uses NATS JetStream for asynchronous API-to-worker jobs.
 
 ## Stream
-
-Initial configuration:
 
 ```text
 stream: FLICK_JOBS
@@ -21,27 +19,16 @@ storage: file
 retention: work queue
 ```
 
-Exact deployment values come from environment variables:
-
-- `FLICK_NATS_URL`
-- `FLICK_NATS_STREAM`
-- `FLICK_NATS_JOB_SUBJECT`
+Configured via `FLICK_NATS_URL`, `FLICK_NATS_STREAM`, and
+`FLICK_NATS_JOB_SUBJECT`.
 
 ## Payload
 
-The JSON schema is `contracts/events/job.schema.json`.
+Schema: `contracts/events/job.schema.json`.
 
-Payloads contain IDs and explicit small metadata fields only. Arbitrary
-`payload` extension objects are not part of the initial contract. Payloads must
-not contain:
-
-- plaintext secret contents
-- passphrases
-- derived keys
-- ciphertext bodies
-- production credentials
-
-Example:
+Payloads carry IDs and small explicit metadata fields only (no arbitrary
+extension objects). Never include plaintext secret contents, passphrases, derived
+keys, ciphertext bodies, or production credentials.
 
 ```json
 {
@@ -57,67 +44,48 @@ Example:
 }
 ```
 
-`trace_context` is optional W3C trace-context (`traceparent`, optional
-`tracestate`) that the outbox injects at enqueue time so the worker continues
-the producer's trace (`internal/events/job.go:JobEvent.TraceContext`). It
-carries telemetry IDs only and is absent when tracing is disabled.
-
-`backend` names the configured object backend the object lives on: one of the
-operator-chosen names in `FLICK_STORAGE_BACKENDS` (for example `oci` or `r2`),
-matching `^[a-z][a-z0-9]{0,15}$` (`storage.ValidBackendName`). It is required
-for `delete_oci_object` and is never a private bucket name
-(`internal/events/job.go:JobEvent.Validate`). Workers hold every backend's
-delete credentials and resolve the target by this field
-(`internal/worker/cleanup.go:CleanupHandler`); a name the worker has not
-configured is a permanent job failure, never a delete against another bucket.
-API and worker must therefore run the same `FLICK_STORAGE_BACKENDS` list.
-
-Jobs written before `FLICK_STORAGE_BACKENDS` carried the fixed identifiers
-`s3_object`/`r2_object` or no `backend` at all; current workers reject both as
-invalid, and workers from that era reject the new names. The
-[storage backend rename runbook](../runbook/storage-backend-rename.md) covers
-the upgrade. The upgrade drops legacy pending claims
-(`internal/db/storage_backends.go:retireLegacyStorageBackendChecks`), so
-reconciliation re-lists a managed object whose delete job was lost this way
-and queues a fresh job under the new backend name. The JSON schema is
-`contracts/events/job.schema.json`.
+- **`trace_context`:** Optional W3C trace context (`traceparent`, optional
+  `tracestate`) injected at outbox enqueue time so the worker continues the
+  producer's trace (`internal/events/job.go:JobEvent.TraceContext`). Telemetry
+  IDs only; omitted when tracing is disabled.
+- **`backend`:** Operator-chosen backend name from `FLICK_STORAGE_BACKENDS`
+  matching `^[a-z][a-z0-9]{0,15}$` (`storage.ValidBackendName`), never a
+  private bucket name. Required for `delete_oci_object`
+  (`internal/events/job.go:JobEvent.Validate`). Workers resolve delete targets
+  by this field (`internal/worker/cleanup.go:CleanupHandler`) and permanently
+  fail jobs naming an unconfigured backend rather than deleting against another
+  bucket. API and worker must share the same `FLICK_STORAGE_BACKENDS` list.
+- **Legacy jobs:** Pre-registry jobs carrying `s3_object`, `r2_object`, or an
+  empty `backend` are rejected. See
+  [storage-backend-rename.md](../runbook/storage-backend-rename.md); the
+  upgrade drops legacy pending claims
+  (`internal/db/storage_backends.go:retireLegacyStorageBackendChecks`) so
+  reconciliation re-queues surviving managed objects under their new backend
+  names.
 
 ## Outbox
 
-The API publishes through an outbox table:
+The API publishes through the `outbox_events` table:
 
 1. Commit the domain change and `outbox_events` row in one `flick_api`
    transaction.
-2. A publisher loop reads pending rows.
-3. Publish to NATS JetStream and wait for ack.
-4. Mark the outbox row as `published`.
-5. Retry failed publishes with backoff.
+2. The publisher loop reads pending rows and sends `payload_json` to
+   `FLICK_NATS_JOB_SUBJECT`.
+3. On broker ack, mark the row `published`; on failure, record `last_error` and
+   schedule backoff retry.
 
-This prevents a successful API write from losing the worker job if the broker is
-temporarily unavailable.
-
-The publisher sends the stored `payload_json` bytes to
-`FLICK_NATS_JOB_SUBJECT`. On publish ack it marks the outbox row
-`published`; on publish failure it records the error and schedules the next
-attempt.
-
-Published rows are pruned. Payloads name object keys (`managed/secrets/{id}`)
-and secret IDs, and the JetStream work-queue stream drops a message once it is
-acknowledged, so the outbox would otherwise be the lasting record of every
-delivery. Each API reaper tick (`internal/secrets/reaper.go:ClaimOnce`) calls
-`internal/events/outbox.go:PurgePublishedTx`, which deletes up to the reaper
-batch size of rows whose `published_at` is at least `PublishedRetention`
-(1 hour) old. `internal/db/migrations.go:MigrateAPI` deletes the backlog that
-earlier releases kept, with the same cutoff. The publisher itself is unchanged.
-`pending` and `failed` rows are never pruned: they are still due or needed to
-diagnose a broken publish, so a `failed` row can keep an object key or secret
-ID until it publishes and ages out.
+**Pruning published rows:** Because payloads reference object keys
+(`managed/secrets/{id}`) and secret IDs while JetStream's work-queue drops
+acked messages, each API reaper tick (`internal/secrets/reaper.go:ClaimOnce`)
+calls `internal/events/outbox.go:PurgePublishedTx` to delete up to one reaper
+batch of `published` rows older than `PublishedRetention` (1 hour).
+`internal/db/migrations.go:MigrateAPI` also prunes any backlog older than 1
+hour. `pending` and `failed` rows are never pruned until they publish and age
+out.
 
 ## Consumer
 
-The worker uses a durable pull consumer for the job subject.
-
-Initial consumer defaults:
+Durable pull consumer defaults:
 
 ```text
 durable: flick-worker
@@ -129,131 +97,90 @@ retry delay: 5 seconds
 
 Message disposition:
 
-- valid job processed successfully or already completed: ack
-- duplicate delivery while the same job is already processing: delayed nak
-- transient processing error before the retry limit: delayed nak
-- invalid payload: term
-- terminal dead-letter result: term
+- Valid job succeeded or already completed: `ack`
+- Duplicate delivery while job is actively leased: delayed `nak`
+- Transient processing error below retry limit: delayed `nak`
+- Invalid payload: `term`
+- Terminal dead-letter result: `term`
 
-Invalid payloads are not retried because they cannot become valid without a new
-producer write. Dead-lettered jobs are not retried because the worker already
-recorded the terminal state in the `flick_worker` database.
+Invalid payloads are terminated immediately because they cannot become valid
+without a new producer write; dead-lettered jobs are terminated once recorded
+in `flick_worker`.
 
 ## Worker Semantics
 
-Worker jobs are at-least-once. Every handler must be idempotent.
+Jobs are at-least-once and every handler must be idempotent:
 
-Expected behavior:
+- Duplicate `job_id`: skip side effects after prior success.
+- Missing secret or missing object: treat cleanup as success.
+- Transient API, storage, or NATS error: retry.
+- Repeated failure: dead-letter with sanitized error summary.
 
-- duplicate `job_id`: do not repeat side effects after success
-- missing secret: success for cleanup jobs
-- missing OCI object: success for cleanup jobs
-- transient API/OCI/NATS error: retry
-- repeated failure: dead-letter with error summary
+**Error sanitization:** Worker error text and dead letters never carry an
+object key. Failed `delete_oci_object` jobs record only job ID, reason, and
+backend (`internal/worker/cleanup.go:objectDeleteError` masks keys in SDK
+errors), and `dead_letters.payload_json` omits `object_key`
+(`internal/worker/processor.go:deadLetterPayloadJSON`). Dead letters are not
+replayed; after dead-letter ack releases the API claim, reconciliation re-lists
+any surviving managed object and queues a fresh job. Dead-lettered
+`delete_secret` jobs retain `secret_id`.
 
-Worker error text and dead letters never carry an object key. A failed
-`delete_oci_object` is named by job ID, reason, and backend
-(`internal/worker/cleanup.go:objectDeleteError`, which also masks the key
-inside the bucket SDK's message), and its `dead_letters.payload_json` omits
-`object_key` (`internal/worker/processor.go:deadLetterPayloadJSON`). Dead
-letters are not replayed; after the dead-letter acknowledgement releases the
-API claim, reconciliation re-lists a surviving managed object and queues a
-fresh job. A dead-lettered `delete_secret` still stores its `secret_id`.
+**Leases and failure budget:**
 
-The worker owns the `flick_worker` PostgreSQL database and records receipts,
-attempts, and dead letters there (`internal/db/migrations_worker.go:MigrateWorker`).
-The worker calls internal API endpoints for API-owned mutations.
+- `flick-worker` owns `flick_worker` (`internal/db/migrations_worker.go:MigrateWorker`)
+  and calls internal API endpoints for `flick_api` mutations.
+- `internal/worker/store.go` holds a 1-minute lease per attempt from
+  `job_receipts.updated_at`. Redeliveries during an active lease retry without
+  running the handler or acking. Once expired, the next delivery closes the
+  interrupted attempt (`failed` with `NULL` error) and starts a new attempt in
+  one transaction. Workers sharing a database must share synchronized clocks.
+- `internal/worker/processor.go` gives handlers a 30-second context deadline so
+  cancellation and receipt persistence finish inside the 1-minute lease.
+- Three recorded handler failures (non-`NULL` errors) dead-letter a job
+  atomically with attempt fencing; interruptions, active duplicates, and
+  receipt-DB errors do not consume this budget. Because JetStream `max deliver`
+  is unlimited, a permanent worker-DB outage requires operator intervention
+  rather than silently dropping cleanup.
+- For stranded receipts or messages, see
+  [worker-recovery.md](../runbook/worker-recovery.md).
 
-Inline [request links](request-links.md) need no worker event: open/revoke
-remove their bytea payload and encrypted metadata in the same API transaction,
-and the API reaper cascades payload deletion when purging expired requests.
-No request capability, public key, envelope, or ciphertext enters the outbox.
-Large requests reuse `delete_oci_object` and the existing reasons. Request
-open/revoke/expiry/reservation expiry/abandon commit key-only cleanup with their
-state transition. Request scans use reason `orphan` and independent per-backend
-`request_reconciliation_cursor_v2`/`request_reconciliation_pending_v2` tables
-(`internal/requests/cleanup.go`); the event JSON shape does not change.
+**Request-link cleanup:** Inline [request links](request-links.md) emit no
+worker events (open, revoke, and reaper expiry delete payloads directly in
+`flick_api`). Large requests reuse `delete_oci_object` with existing reasons
+(scans use `orphan`) and maintain separate per-backend
+`request_reconciliation_cursor_v2` and `request_reconciliation_pending_v2`
+tables (`internal/requests/cleanup.go`).
 
-`internal/worker/store.go` claims each attempt for one minute, measured from
-`job_receipts.updated_at`. A delivery during that lease retries without invoking
-the handler or acknowledging the job. After the lease expires, the next delivery
-closes the interrupted attempt and claims a new one in the same transaction.
-This recovers persisted receipts after a crash without resetting live work when
-another worker process starts during a rolling deployment. Receipt state still
-fences late completion by attempt number. Workers sharing a database must use
-the same clock; scaling across separate worker databases remains unsupported.
+## Cancellation and Reconciliation
 
-`internal/worker/processor.go` gives each handler a 30-second context deadline,
-leaving the rest of the lease for cancellation and receipt persistence. Handlers
-must honor that context and remain idempotent: a crash after deletion but before
-completion can repeat a deletion. Shutdown cancellation leaves the receipt for
-lease recovery. Expired attempts are recorded as `failed` with a NULL `error`,
-which distinguishes an unknown outcome from a reported handler failure.
+[Sender management v1](../../contracts/sender-management-v1.md) cancellation
+commits its outcome, API access block, inline removal, and object-delete outbox
+rows atomically using reason `manual`. Recurring reconciliation scans use
+`delete_oci_object` with reason `orphan`.
 
-Three recorded handler failures dead-letter a job. Interruptions, active
-duplicates, and receipt-storage errors do not spend that budget. JetStream
-delivery is unlimited because the broker cannot distinguish those cases from
-handler failures. A permanent worker-database failure therefore needs operator
-intervention; it cannot silently exhaust broker delivery and hide cleanup.
-
-Recording a failure, checking its budget, and writing a terminal receipt/dead
-letter happen in one transaction, fenced by the current attempt number. A failed
-dead-letter write rolls back the attempt failure too. Before starting a retry, the worker
-also checks persisted failures: a receipt left by an older worker after its
-third failure becomes dead-lettered without another handler call. An existing
-live processing lease still expires before recovery can change its receipt.
-
-For receipts or messages stranded by an older release, see
-[worker cleanup recovery](../runbook/worker-recovery.md).
-
-## M8 Cancellation and Reconciliation
-
-[Sender management v1](../../contracts/sender-management-v1.md) cancellation commits
-its outcome, API access block, inline removal, and required outbox rows together.
-Existing deletion kinds and reason `manual` cover cancellation. Recurring scans
-use `delete_oci_object` with reason `orphan`; the event JSON shape is unchanged.
-
-The API scans one bounded page of `managed/secrets/` per storage backend per
-reaper tick and keeps one pending reconciliation job per backend and object key
-(`object_reconciliation_pending_v2`) plus a durable, generation-fenced cursor
-per backend (`object_reconciliation_cursor_v2`), as implemented in
-`internal/secrets/reconciliation.go`.
-A scan never queues deletion of an unexpired live active or pending upload.
-Database/list/enqueue failures cannot be treated as an absent live object or an
-empty successful page. Claims have no lease timeout.
-
-The API also scans one independent bounded page of `managed/requests/` each tick,
-protecting active reservation keys and accepted final keys using request-owned
-references. Failures in either scan do not suppress the other scan.
-
-For every `delete_oci_object` in `managed/secrets/` or `managed/requests/`, the
-worker persists the terminal success/dead receipt first, then calls
-`POST /internal/object-reconciliation/ack` with its backend, object key, and job ID, before
-NATS Ack/Term. The [internal endpoint contract](../../contracts/internal-api.md)
-defines authentication and idempotency. Immediate cleanup jobs also acknowledge;
-an ID that has no matching reconciliation claim is a harmless no-op.
-
-API acknowledgement failures retry independently of the handler failure budget.
-After a crash or terminal redelivery, the worker repeats the acknowledgement
-without repeating DELETE. Both success and dead-letter acknowledgements release
-the matching pending claim, allowing a subsequent listing to queue a fresh job ID
-if an object remains or appears later. A stale acknowledgement cannot remove a
-newer claim. A dead-letter receipt still records failure; it does not prove erasure.
-
-For an upgrade, replace **all** workers with the acknowledgement-capable version
-supporting **both namespaces** before enabling the new API scanner. A #201
-worker supports the sender prefix only and must also be replaced for request
-reconciliation. Wait for every old worker pod to disappear,
-including terminating pods; Deployment rollout readiness alone is insufficient.
-An old worker can DELETE and NATS Ack without releasing the API claim. If a late
-PUT follows, that claim prevents later scans from scheduling another deletion.
-
-During the worker-first rollout, an old API returns HTTP 404 for the acknowledgement
-endpoint (or HTTP 400 for an unsupported request prefix). The updated worker
-retains the NATS delivery for retry until the API is upgraded. Never roll back a worker to a version without acknowledgement support
-while reconciliation jobs or claims can exist, even if the API is rolled back.
-See the [safe upgrade procedure](../runbook/k3s-base.md#apply).
-
-A worker with object storage disabled fails managed deletions instead of reporting
-success. Recurring cleanup is eventual while the API, broker, worker, listing, and
-delete permissions are available; no finite PUT-completion or deletion SLA is assumed.
+- **Per-tick scans:** Each reaper tick scans one bounded page of
+  `managed/secrets/` (`internal/secrets/reconciliation.go`) and one independent
+  bounded page of `managed/requests/` (`internal/requests/cleanup.go`) per
+  configured backend, keeping per-backend generation-fenced cursors and
+  per-key pending claims with no lease timeout. Live active, pending, reserved,
+  and accepted-final objects are protected, and failures in one scan never
+  block the other.
+- **Worker acknowledgements:** For every `delete_oci_object` under
+  `managed/secrets/` or `managed/requests/`, the worker persists its terminal
+  receipt (`succeeded` or `dead`) first, then calls
+  `POST /internal/object-reconciliation/ack` with backend, object key, and job
+  ID before NATS Ack/Term ([internal-api.md](../../contracts/internal-api.md)).
+  Immediate cleanup jobs also ack (unmatched IDs are no-ops).
+- **Ack retries and fencing:** Ack failures retry independently of the handler
+  failure budget without repeating `DELETE`. Both success and dead-letter acks
+  release the matching claim so later scans can queue a fresh job if an object
+  remains or reappears; stale acks cannot clear newer claims.
+- **Upgrade order:** Deploy acknowledgement-capable workers supporting both
+  `managed/secrets/` and `managed/requests/` (and wait for all old worker
+  pods, including terminating ones, to exit) before enabling new API scanners.
+  During worker-first rollout, an older API returns `404` or `400` on ack and
+  the worker retries until the API upgrades. Never roll back workers to a
+  non-acknowledging version while reconciliation claims exist. See
+  [k3s-base.md](../runbook/k3s-base.md#apply).
+- A worker with object storage disabled fails managed deletions rather than
+  reporting success. Cleanup is eventual with no finite deletion SLA.

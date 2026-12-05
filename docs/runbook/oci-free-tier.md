@@ -110,7 +110,7 @@ Recommended bucket boundary:
 - do not use pre-authenticated requests for normal secret delivery
 - align bucket lifecycle cleanup with Flick TTL, cleanup lag, and backup policy
 
-M8 [sender management v1](../../contracts/sender-management-v1.md) adds
+[Sender management v1](../../contracts/sender-management-v1.md) adds
 List permission for the exclusive `managed/secrets/` and `managed/requests/`
 prefixes (`internal/secrets/management.go`, `internal/requests/large.go`)
 alongside existing Get/Put/Delete permissions. Verify pagination and late-PUT cleanup

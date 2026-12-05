@@ -8,120 +8,88 @@ status: stable
 
 # Deployment Target
 
-Flick is designed for small self-hosted Kubernetes deployments and should be
-able to run within an OCI Always Free-style environment.
+Flick targets small self-hosted Kubernetes clusters, including OCI Always
+Free-sized environments, without requiring a managed database.
 
 ## Baseline Runtime
 
 ```text
-flick-web      SvelteKit frontend
+flick-web      SvelteKit frontend (nginx)
 flick-api      Go HTTP API
 flick-worker   Go NATS worker
-postgres          PostgreSQL 17, two logical databases (flick_api, flick_worker)
-valkey            Valkey 8, non-persistent shared state
-nats              NATS JetStream broker
+postgres       PostgreSQL 17, two logical databases (flick_api, flick_worker)
+valkey         Valkey 8, non-persistent shared state
+nats           NATS JetStream broker
 ```
 
 Persistent data:
 
-```text
-PostgreSQL data volume (flick_api and flick_worker databases)
-NATS JetStream filestore
-S3-compatible object storage bucket for larger ciphertext
-```
+- PostgreSQL data volume (`flick_api` and `flick_worker` databases)
+- NATS JetStream filestore
+- S3-compatible object storage bucket for large ciphertext
 
-Valkey persists nothing by contract (`--save "" --appendonly no`,
-`security-model.md`). The API and worker own no local volume: M15 removed
-`flick-api-data` / `flick-worker-data` so `flick-api` can run `replicas: 2`.
+Valkey persists nothing (`--save "" --appendonly no`, `security-model.md`).
+`flick-api` and `flick-worker` mount no local volumes so `flick-api` can scale
+horizontally.
 
 ## Kubernetes Resources
 
-Expected generic manifests (`deploy/base/kustomization.yaml`):
+Generic base manifests (`deploy/base/kustomization.yaml`):
 
 ```text
 Namespace/flick
-Deployment/flick-web
-Deployment/flick-api
-Deployment/flick-worker
-Deployment/postgres
-Deployment/valkey
-ConfigMap/postgres-init
-Service/flick-web
-Service/flick-api
-Service/flick-api-headless
-Service/flick-worker-metrics
-Service/flick-worker-metrics-headless
-Service/postgres
-Service/valkey
-Service/nats
-Service/nats-headless
+Deployment/flick-web, Deployment/flick-api, Deployment/flick-worker
+Deployment/postgres, Deployment/valkey
 StatefulSet/nats
-PersistentVolumeClaim/postgres-data
-PersistentVolumeClaim/nats-data
-ConfigMap/flick-config
-Secret/flick-secrets
-Secret/flick-db-api
-Secret/flick-db-worker
-Secret/flick-db-admin
-NetworkPolicy/flick-api
-NetworkPolicy/postgres
-NetworkPolicy/valkey
+ConfigMap/flick-config, ConfigMap/postgres-init
+Service/flick-web, Service/flick-api, Service/flick-api-headless
+Service/flick-worker-metrics, Service/flick-worker-metrics-headless
+Service/postgres, Service/valkey, Service/nats, Service/nats-headless
+PersistentVolumeClaim/postgres-data, PersistentVolumeClaim/nats-data
+Secret/flick-secrets, Secret/flick-db-api, Secret/flick-db-worker, Secret/flick-db-admin
+NetworkPolicy/flick-api, NetworkPolicy/postgres, NetworkPolicy/valkey
 Ingress/flick
-ServersTransport/flick-backends
-Middleware/flick-retry
+ServersTransport/flick-backends, Middleware/flick-retry
 ```
 
-`Service/flick-worker-metrics` (`deploy/base/worker.yaml`) is a ClusterIP
-Service for the worker's bearer-guarded `/metrics` listener on port `9091`.
-`Service/nats-headless` (`deploy/base/nats.yaml`) is the headless governing
-Service of `StatefulSet/nats`; clients connect through `Service/nats`.
-`Service/flick-api-headless` and `Service/flick-worker-metrics-headless`
-back VictoriaMetrics per-pod `dns_sd_configs` scraping (`deploy/base/monitoring/vmsingle.yaml`).
-`Secret/flick-db-api` and `Secret/flick-db-worker` each hold one role
-password. `deploy/base/api.yaml` builds `FLICK_DATABASE_URL` from the
-`flick_api` password and `deploy/base/worker.yaml` builds
-`FLICK_WORKER_DATABASE_URL` from the `flick_worker` password, so neither pod
-can reach the other role's credentials. `Secret/flick-db-admin` holds the
-postgres superuser password, which no Flick process uses. `ConfigMap/postgres-init`
-creates both roles and databases on the first start of an empty
-`postgres-data` volume. The three NetworkPolicies limit PostgreSQL to the API
-and worker pods, Valkey to the API pods, and the API's live-transfer stream
-listener (`FLICK_INTERNAL_HTTP_PORT`) to other API pods.
+Key wiring details:
 
-`ServersTransport/flick-backends` and `Middleware/flick-retry`
-(`deploy/base/traefik.yaml`) keep a dead node from failing requests at the
-ingress. A dead node's pods stay in the Service endpoints until Kubernetes
-marks the node NotReady (about 50 seconds), and packets to them are dropped,
-not refused. Without these settings Traefik kept sending every other request
-there, and each one hung on a reused keep-alive connection until the client
-gave up. Traefik now opens a fresh connection per request to the
-`flick-api` and `flick-web` pods (an in-cluster connect takes about 1 ms),
-stops dialing after 2 s, and retries the request (up to three attempts, since
-under concurrent traffic the round-robin can hand a retry to the dead pod
-again). Traefik retries only a request whose headers never reached a pod, so a
-POST, an open-once request, or a streaming live-transfer body is never sent
-twice; the retry middleware sets no `status`, so Traefik does not buffer
-request bodies either. In the 2026-11-18 failure drill (`k3s-killall.sh` on
-the node holding one replica of each, a sequential 0.5 s probe on
-`GET /api/config`), every probe during the outage returned 200, and those that
-first picked the dead pod took about 2.3 s instead of failing. Requests
-already in flight on the dead node when it fails still fail.
-
-`scripts/ci/k3d-smoke.sh` waits for the Traefik CRDs before applying
-`deploy/k3d`, because k3s installs them in a job that finishes after
-`k3d cluster create --wait` returns.
-
-Opt-in monitoring lives in `deploy/base/monitoring/` and is applied separately
-with `kubectl apply -k deploy/base/monitoring`; `deploy/base/kustomization.yaml`
-does not include it. It adds kube-state-metrics, node-exporter, VictoriaMetrics
-single (`vmsingle`), Loki, two Alloy DaemonSets (`alloy` for logs,
-`alloy-cadvisor` for container usage), and Grafana with its own
-`Ingress/grafana`. Its components, scrape targets, and resource requests are
-documented in `deploy/base/monitoring/README.md`.
+- **Metrics and discovery:** `Service/flick-worker-metrics`
+  (`deploy/base/worker.yaml`) exposes the worker's bearer-guarded `/metrics`
+  listener on port `9091`. Headless twins `Service/flick-api-headless` and
+  `Service/flick-worker-metrics-headless` back VictoriaMetrics `dns_sd_configs`
+  scraping (`deploy/base/monitoring/vmsingle.yaml`). `Service/nats-headless`
+  governs `StatefulSet/nats` while clients connect via `Service/nats`.
+- **Database credentials:** `Secret/flick-db-api` and `Secret/flick-db-worker`
+  each hold one role password. `deploy/base/api.yaml` builds
+  `FLICK_DATABASE_URL` and `deploy/base/worker.yaml` builds
+  `FLICK_WORKER_DATABASE_URL` from their own role secret only.
+  `Secret/flick-db-admin` holds the postgres superuser password (unused by Flick
+  workloads). `ConfigMap/postgres-init` creates both roles and databases on an
+  empty `postgres-data` volume.
+- **Network policies:** Restrict PostgreSQL to `flick-api` and `flick-worker`,
+  Valkey to `flick-api`, and `flick-api`'s live-transfer stream port
+  (`FLICK_INTERNAL_HTTP_PORT`) to other `flick-api` pods.
+- **Traefik dead-node resilience (`deploy/base/traefik.yaml`):** When a node
+  dies, its pods remain in Service endpoints for ~50 seconds until Kubernetes
+  marks the node `NotReady`, dropping packets silently.
+  `ServersTransport/flick-backends` opens a fresh backend connection per
+  request (~1 ms in-cluster) with a 2-second dial timeout, and
+  `Middleware/flick-retry` retries up to 3 attempts when request headers never
+  reached a pod. Because no `status` retry condition is set, Traefik does not
+  buffer request bodies and never replays a `POST`, one-time open, or live
+  stream that already reached a backend. Requests already in flight on the dead
+  node still fail. `scripts/ci/k3d-smoke.sh` waits for Traefik CRDs before
+  applying `deploy/k3d`.
+- **Opt-in monitoring:** `deploy/base/monitoring/` is excluded from
+  `deploy/base/kustomization.yaml` and applied separately via
+  `kubectl apply -k deploy/base/monitoring`. See
+  `deploy/base/monitoring/README.md`.
 
 ## Initial Resource Budget
 
-Start small and verify with real metrics.
+Verify these starting budgets against real traffic with `kubectl top`, restart
+counts, and upload/download smoke tests:
 
 ```text
 flick-web:
@@ -150,44 +118,35 @@ nats:
   limit:   256Mi memory, 250m cpu
 ```
 
-These values are starting points, not guarantees. The deployment must be checked
-with `kubectl top`, pod restarts, and real upload/download smoke tests.
+### Rollout and Placement
 
-Rollout and spread (`deploy/base/api.yaml`, `deploy/base/web.yaml`):
-`flick-api` and `flick-web` use `RollingUpdate` with `maxSurge: 0,
-maxUnavailable: 1`, so a rollout never runs more pods than the replica count
-(no surge pod needs spare memory), plus a 5-second `preStop` sleep. `flick-api` also sets
+In `deploy/base/api.yaml` and `deploy/base/web.yaml`, `flick-api` and
+`flick-web` use `RollingUpdate` (`maxSurge: 0`, `maxUnavailable: 1`), a
+5-second `preStop` sleep, and soft `topologySpreadConstraints` on
+`kubernetes.io/hostname` (spreading across nodes when available while still
+scheduling on single-node clusters). `flick-api` sets
 `terminationGracePeriodSeconds: 60` for live-transfer draining
-(`cmd/flick-api/main.go` `shutdownTimeout`, 50 seconds). Both carry a soft
-`topologySpreadConstraints` on `kubernetes.io/hostname` that prefers one
-replica per node and still schedules on a single-node cluster.
+(`cmd/flick-api/main.go:shutdownTimeout`, 50 seconds).
 
-`deploy/base` names no node. Pinning workloads to particular nodes belongs in
-a deployment's private overlay. The public demo instance's overlay places the
-data tier (postgres, valkey, nats), `flick-worker`, and one `flick-api` +
-`flick-web` replica on its larger Osaka node (arm64, ~5.9 GiB) and the second
-`flick-api` + `flick-web` replica on the smaller Osaka node (amd64,
-~952 MiB), keeps all three off its Korea-region nodes (cross-region RTT to the
-Osaka Postgres/NATS/S3 tier would tax every request), and moves `loki` to the
-larger node to free memory on the smaller one.
+Base manifests stay node-agnostic; pin workloads in a private overlay. As a
+reference layout, the public demo overlay places the data tier (`postgres`,
+`valkey`, `nats`), `flick-worker`, `loki`, and one `flick-api` + `flick-web`
+replica on its larger Osaka arm64 node (~5.9 GiB), and the second `flick-api` +
+`flick-web` replica on its smaller Osaka amd64 node (~952 MiB), keeping all
+workloads in one region to avoid cross-region DB/NATS latency.
 
 ## Free Tier Notes
 
-The service still avoids a managed database dependency: one PostgreSQL 17 pod
-on a Kubernetes persistent volume holds both logical databases, and larger
-encrypted files live in S3-compatible object storage (for example, OCI Object
-Storage in S3-compatibility mode). Several S3-compatible backends (for example OCI
-and Cloudflare R2, `FLICK_STORAGE_BACKENDS=oci,r2`) can run in parallel to pool
-provider free tiers; see `docs/architecture/storage-model.md` and
-`env-contract.md`. Valkey runs memory-only and adds no persistence cost.
-
-Operators must verify current OCI tenancy limits, Object Storage quota, request
-limits, and available block volume capacity before production use, plus the
-corresponding free-tier limits for every other configured backend.
+One PostgreSQL 17 pod on a persistent volume avoids managed-database costs, and
+multiple S3-compatible backends (`FLICK_STORAGE_BACKENDS=oci,r2`) can run in
+parallel to pool provider free tiers (`storage-model.md`, `env-contract.md`).
+Valkey runs memory-only and adds no storage cost. Always verify current tenancy
+quotas, object storage limits, request limits, and block volume capacity before
+production deployment.
 
 ## Scaling Boundaries
 
-Replica counts after M15 (issue #425):
+Default replica counts:
 
 ```text
 flick-web: 2
@@ -198,15 +157,14 @@ valkey: 1
 nats: 1
 ```
 
-`flick-web` and `flick-api` scale horizontally: neither owns process-local
-durable state (databases and NATS are external; the rate limiter and
-live-transfer rendezvous live in Valkey). `maxSurge: 0` keeps a node from
-scheduling two API replicas. Scaling further requires explicit review:
+`flick-web` and `flick-api` scale horizontally because neither holds
+process-local durable state, and `maxSurge: 0` avoids transient double
+scheduling on tight nodes. Scaling beyond these defaults requires review:
 
-- A third `flick-api` replica needs node memory headroom or the
-  `maxSurge`/placement rules revisited.
-- Worker replicas need job receipt idempotency and NATS durable consumer
-  behavior checked; one worker collocated with the data tier is the M15
-  choice.
+- A third `flick-api` replica requires checking node memory headroom and
+  `maxSurge`/placement rules.
+- Additional `flick-worker` replicas require verifying job receipt idempotency
+  and NATS durable consumer behavior; one worker collocated with the data tier
+  is the baseline.
 - PostgreSQL HA (Patroni or similar), Valkey Sentinel/Cluster, and NATS
-  clustering are out of M15 scope against the OCI Always Free memory budget.
+  clustering are out of scope for the OCI Always Free memory budget.

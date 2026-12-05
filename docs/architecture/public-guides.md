@@ -6,53 +6,49 @@ tags: [architecture, web, guides]
 status: stable
 ---
 
-# Public guide
+# Public Guide
 
-`/guides/` is one prerendered, first-party page in
-`web/src/routes/guides/+page.svelte`. It reads from everyday questions to
+`/guides/` is a single prerendered, first-party page in
+`web/src/routes/guides/+page.svelte`. It progresses from user questions to
 developer depth: sending and opening, what Flick cannot do, why the server
-cannot read content, where the source lives, and how to run an instance. The
-tool homepage remains the create form; the create form links to the guide in a
-new tab so an in-progress form survives (`web/src/lib/components/CreateSecretPage.svelte`).
-The page renders `web/src/lib/components/SponsorSlot.svelte` after the
-article, and the slot renders nothing while `SPONSOR` in
-`web/src/lib/components/sponsor.ts` is `null`, the shipped default.
+cannot read content, where the source lives, and how to self-host.
 
-The earlier topic guides `/guides/password-sharing/` and
-`/guides/temporary-file-sharing/` were merged into `/guides/`. `web/nginx.conf`
-answers both old paths with a relative `301` to `/guides/#sending` so links
-already shared keep working.
+- The homepage stays the working create form and links to `/guides/` in a new
+  tab so an in-progress form is preserved
+  (`web/src/lib/components/CreateSecretPage.svelte`).
+- `web/src/lib/components/SponsorSlot.svelte` renders after the article and
+  outputs nothing while `SPONSOR` in `web/src/lib/components/sponsor.ts` is
+  `null` (the shipped default).
+- Legacy paths `/guides/password-sharing/` and `/guides/temporary-file-sharing/`
+  return a relative `301` redirect to `/guides/#sending` in `web/nginx.conf` so
+  existing links continue to work.
 
-The guide reuses Flick's existing Inter body type, Instrument Serif
-headings, teal primary color, and theme control. The article uses a narrow
-reading column, an in-page table of contents, and numbered steps only for the
-sender sequence. Open Graph remains the existing
-brand-only preview from `app.html`, with no user content or link identifiers.
+## Design and SEO Boundaries
 
-The canonical link uses the fixed path `/guides/` with its trailing slash; SvelteKit's base
-path resolves it against the serving self-hosted origin. It never reads query strings or
-fragments, and does not bake the demo or a staging origin into a shared image.
-No XML sitemap is shipped for this internally linked page; this is a
-deliberate small-site choice, not a dynamic enumeration of delivery URLs.
-An operator adding an absolute-origin sitemap must list only the homepage and
-`/guides/`. No `/s/`, `/m/`, `/r/`, or API path is public inventory.
+- **Styling:** Reuses Flick's Inter body font, Instrument Serif headings, teal
+  primary color, and theme toggle, with a narrow reading column, in-page table
+  of contents, and numbered steps for the sender sequence. Open Graph remains
+  the brand-only preview from `app.html` with no user content or link IDs.
+- **Canonical URL and sitemap:** The canonical path is `/guides/` (with
+  trailing slash), resolved via SvelteKit's base path against the self-hosted
+  origin without reading query strings or fragments or hardcoding a demo
+  origin. No XML sitemap is shipped; operators adding one must list only `/`
+  and `/guides/`, never `/s/`, `/m/`, `/r/`, or API paths.
+- **Crawler directives:** `web/static/robots.txt` disallows private routes, and
+  `web/nginx.conf` sends `X-Robots-Tag: noindex, nofollow` on every document
+  outside the public allowlist (including the static SPA fallback). These are
+  crawler hints, not authorization; keys and tokens must still stay out of
+  paths and queries.
+- **Advertising boundary:** Follows
+  [advertising-experiment.md](advertising-experiment.md): no third-party
+  scripts or guide analytics on the app origin, and only the optional
+  first-party static sponsor slot (`SponsorSlot.svelte`). Any future network-ad
+  site requires a separate origin and review.
 
-`web/static/robots.txt` excludes private routes from crawling.
-`web/nginx.conf` also sends `X-Robots-Tag: noindex, nofollow` for every document
-outside the public allowlist, including the static SPA fallback before hydration.
-These are crawler directives, not authorization or a guarantee that other sites
-cannot publish a shared URL. Keys/tokens must still stay out of paths/queries.
+## Verification
 
-Follow the M10 [advertising boundary](advertising-experiment.md): no third-party scripts on
-the app origin. #209 added no guide analytics. #210 added the optional
-first-party static sponsor slot (`SponsorSlot.svelte`, disabled by default);
-its contract is the "Static sponsor contract" section of
-[advertising-experiment.md](advertising-experiment.md). Any later network-ad
-site needs a separate origin and a separate implementation review.
-
-Run `pnpm --dir web test:guides` with `FLICK_WEB_URL` pointing to the built nginx
-web app and a real same-origin API. The suite checks two viewport widths,
-the canonical URL, crawl headers, table-of-contents targets, no remote guide
-requests, the `301` from both retired guide paths, and a synthetic
-create/open/reopen flow. An isolated local NATS/API fixture is sufficient;
-the guide test uses inline text and does not require an object store.
+Run `pnpm --dir web test:guides` with `FLICK_WEB_URL` pointing to the built
+nginx web app and a same-origin API. The suite verifies two viewport widths,
+the canonical URL, crawl headers, table-of-contents anchors, absence of remote
+guide requests, `301` redirects from both retired guide paths, and a synthetic
+create/open/reopen flow using inline text (no object store required).
