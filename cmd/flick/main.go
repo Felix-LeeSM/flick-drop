@@ -922,28 +922,41 @@ func readExistingPassphrase() (string, error) {
 }
 
 // Like age and gpg: when stdin carries the payload, the passphrase comes from the controlling terminal.
-var openTerminal = func() (*os.File, error) {
-	name := "/dev/tty"
-	if runtime.GOOS == "windows" {
-		name = "CONIN$"
+var openTerminal = func() (in, out *os.File, err error) {
+	if runtime.GOOS != "windows" {
+		tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+		if err != nil {
+			return nil, nil, err
+		}
+		return tty, tty, nil
 	}
-	return os.OpenFile(name, os.O_RDWR, 0)
+	// CONIN$ cannot display text, so the prompt goes to CONOUT$, as in age's internal/term.
+	if in, err = os.OpenFile("CONIN$", os.O_RDWR, 0); err != nil {
+		return nil, nil, err
+	}
+	if out, err = os.OpenFile("CONOUT$", os.O_WRONLY, 0); err != nil {
+		in.Close()
+		return nil, nil, err
+	}
+	return in, out, nil
 }
 
 func promptHidden(label string) (string, error) {
 	in, out := os.Stdin, io.Writer(os.Stderr)
 	if !term.IsTerminal(int(in.Fd())) {
-		tty, err := openTerminal()
-		if err != nil || !term.IsTerminal(int(tty.Fd())) {
-			if tty != nil {
-				tty.Close()
+		ttyIn, ttyOut, err := openTerminal()
+		if err == nil {
+			defer ttyIn.Close()
+			if ttyOut != ttyIn {
+				defer ttyOut.Close()
 			}
+		}
+		if err != nil || !term.IsTerminal(int(ttyIn.Fd())) {
 			return "", errors.New(
 				"a passphrase is needed but there is no terminal to type it on; set FLICK_PASSPHRASE instead",
 			)
 		}
-		defer tty.Close()
-		in, out = tty, tty
+		in, out = ttyIn, ttyOut
 	}
 	// Never stdout, so `flick open ... > secret.txt` writes only the payload.
 	fmt.Fprint(out, label)

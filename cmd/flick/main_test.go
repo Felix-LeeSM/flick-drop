@@ -30,7 +30,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("FLICK_SERVER", "http://127.0.0.1:1")
 	os.Unsetenv("FLICK_URL")
 	// A test must never prompt on the terminal of the developer running it.
-	openTerminal = func() (*os.File, error) { return nil, errors.New("no terminal in tests") }
+	openTerminal = func() (*os.File, *os.File, error) { return nil, nil, errors.New("no terminal in tests") }
 	os.Exit(m.Run())
 }
 
@@ -420,9 +420,9 @@ func TestPromptHiddenAsksTheTerminalWhenStdinIsAPipe(t *testing.T) {
 	original := openTerminal
 	t.Cleanup(func() { openTerminal = original })
 	asked := false
-	openTerminal = func() (*os.File, error) {
+	openTerminal = func() (*os.File, *os.File, error) {
 		asked = true
-		return nil, errors.New("no controlling terminal")
+		return nil, nil, errors.New("no controlling terminal")
 	}
 
 	withStdin(t, "piped payload", func() {
@@ -441,10 +441,10 @@ func TestPromptHiddenRefusesATerminalPathThatIsNotATerminal(t *testing.T) {
 	original := openTerminal
 	t.Cleanup(func() { openTerminal = original })
 	var opened *os.File
-	openTerminal = func() (*os.File, error) {
+	openTerminal = func() (*os.File, *os.File, error) {
 		f, err := os.Open(filepath.Join(t.TempDir(), "."))
 		opened = f
-		return f, err
+		return f, f, err
 	}
 
 	withStdin(t, "piped payload", func() {

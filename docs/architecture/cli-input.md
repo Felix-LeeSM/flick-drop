@@ -15,8 +15,8 @@ makes. Process and release rules for the CLI stay in `cmd/flick/AGENTS.md`.
   process through `ps` and land in shell history. Read it from the terminal
   without echo, or from `FLICK_PASSPHRASE` for scripted use. When stdin is a
   pipe, `cmd/flick/main.go:promptHidden` prompts on the controlling terminal
-  (`/dev/tty`, `CONIN$` on Windows, opened by
-  `cmd/flick/main.go:openTerminal`), so `cat .env | flick send -passphrase`
+  (`/dev/tty`; on Windows `CONIN$` for input and `CONOUT$` for the prompt,
+  opened by `cmd/flick/main.go:openTerminal`), so `cat .env | flick send -passphrase`
   works; with no terminal at all it fails naming `FLICK_PASSPHRASE` before
   any request (`cmd/flick/main.go:runSend` reads the passphrase before
   fetching `/api/config`).
