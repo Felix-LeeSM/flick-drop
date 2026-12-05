@@ -200,26 +200,30 @@ func TestReadTextRejectsMultipleArguments(t *testing.T) {
 	}
 }
 
-func TestReadTextReadsPipedStdin(t *testing.T) {
+func TestReadTextKeepsPipedStdinByteExact(t *testing.T) {
 	withTimeout(t, 30*time.Second)
-	withStdin(t, "sk-live-piped\n", func() {
-		text, err := readText(nil, 0)
-		if err != nil {
-			t.Fatalf("readText: %v", err)
-		}
-		if text != "sk-live-piped" {
-			t.Errorf("text = %q, want sk-live-piped", text)
-		}
-	})
+	for _, piped := range []string{"sk-live-piped\n", "a\n\n", "line\r\n", "no newline"} {
+		withStdin(t, piped, func() {
+			text, err := readText(nil, 0)
+			if err != nil {
+				t.Fatalf("readText(%q): %v", piped, err)
+			}
+			if text != piped {
+				t.Errorf("text = %q, want %q", text, piped)
+			}
+		})
+	}
 }
 
-func TestReadTextRejectsEmptyStdin(t *testing.T) {
+func TestReadTextRejectsEmptyOrBlankStdin(t *testing.T) {
 	withTimeout(t, 30*time.Second)
-	withStdin(t, "", func() {
-		if _, err := readText(nil, 0); err == nil {
-			t.Error("accepted empty stdin")
-		}
-	})
+	for _, piped := range []string{"", "\n", " \t\r\n"} {
+		withStdin(t, piped, func() {
+			if _, err := readText(nil, 0); err == nil {
+				t.Errorf("accepted stdin %q", piped)
+			}
+		})
+	}
 }
 
 func TestReadTextEnforcesInlineLimit(t *testing.T) {

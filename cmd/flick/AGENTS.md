@@ -84,53 +84,10 @@ Encryption, HTTP calls, and share-link handling belong in
 
 ## Input rules
 
-- **A passphrase is never a flag value.** Command arguments are visible to every
-  process through `ps` and land in shell history. Read it from the terminal
-  without echo, or from `FLICK_PASSPHRASE` for scripted use.
-- **Decrypted values never reach stdout by default.** `flick open` (share
-  links and live codes) and `flick receive` save the payload to a reserved 0600 file
-  (`internal/flickcli/open.go:reserveAutoDestination`) and print only its
-  path, so secrets stay out of terminal scrollback, pipes, and agent or CI
-  logs. `-reveal` opts into stdout — byte-exact text bytes, formatted
-  credential values — and is what makes `flick open -reveal <link> >
-  secret.txt` write the secret. A file secret is always saved to disk, also
-  under `-reveal`, because stdout cannot be reserved for a streamed file.
-  `cmd/flick/main.go:reportOpened` is the one renderer for every opened
-  payload, and `cmd/flick/main.go:reportOpenedResult` is its `-json` form,
-  which keeps stdout to exactly one JSON object.
-- Under `-json` (`cmd/flick/main.go:reportOpenedResult`) stdout is exactly one
-  object. A credential's `title`, `notes`, and non-secret field values are in
-  it with or without `-reveal`; secret-field values and text are in it only
-  together with `-reveal`.
-- Prompts, status lines, and the masked credential summary
-  (`internal/flickcli/credential.go:SummaryLines`) go to stderr.
-- A consumed text or credential payload whose write failed is rescued to a
-  fresh 0600 file in the OS temp directory
-  (`cmd/flick/main.go:writeRescueFile`), never dropped. `flick open` (share
-  links and live codes) and `flick receive` report an opened payload through
-  `cmd/flick/main.go:finishOpened`, which calls `cmd/flick/main.go:rescue`
-  when the error carries `internal/flickcli/open.go:ErrWriteAfterConsume`; a
-  failed `-reveal` stdout write is marked that way too, because the consumed
-  payload then exists only in this process. A streamed file secret has no
-  second copy: a disk that fails mid-stream loses it
-  (`internal/flickcli/AGENTS.md`).
-- `cmd/flick/main.go:run` ignores `SIGPIPE` so a write to a pipe whose reader
-  is gone returns an error instead of ending the process, and that error is
-  returned: a share or request link, a saved path, or a live code that stdout
-  could not take (`cmd/flick/main.go:printLine`) ends the command with exit 1
-  instead of exit 0.
-- Under `-reveal` piped text is byte-exact — no trailing newline is added
-  unless stdout is a terminal. A credential prints as `Label: value` lines
-  with one trailing newline (`internal/flickcli/credential.go:RevealText`).
-- `flick send -credential <path|->` sends a structured credential as JSON
-  validated against `contracts/credential-payload.schema.json`
-  (`internal/flickcli/credential.go:ParseCredentialInput`); an invalid payload
-  fails before the create request (`internal/flickcli/send.go:Send`).
-- `flick send` with nothing to send and a terminal on stdin asks for the parts
-  the command line left out, one at a time. It asks only about those: a flag
-  that was typed is never re-asked, and a pipe or an argument means the caller
-  already decided, so nothing is asked there. The secret itself is read without
-  echo for the same reason it is not a flag value.
+`docs/architecture/cli-input.md` holds every rule for how `flick` reads
+secrets, passphrases, and stdin and where it writes opened payloads (stdout,
+0600 files, `-json`, rescue). Read it before changing `cmd/flick/main.go`
+input or output handling, and add new input rules there.
 
 ## Releases
 

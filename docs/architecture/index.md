@@ -3,6 +3,7 @@
 * [Advertising Experiment](advertising-experiment.md) - Trust boundaries, static sponsor slot contract, publisher policy checks, and aggregate measurement rules for M10.
 * [Agent Workflow](agent-workflow.md) - GitHub issue/PR workflow, label-based review gate rules, OKF v0.2 document format conventions, and document size limits enforced in CI.
 * [CI and Testing](ci-testing.md) - PR checks, local entry points, Go and Playwright browser test suites, synthetic canary, image publish, and CLI release workflows.
+* [CLI Input and Output Rules](cli-input.md) - How the flick CLI reads secrets, passphrases, and stdin, and where it writes opened payloads (stdout, 0600 files, -json, rescue).
 * [Database Schema](database-schema.md) - PostgreSQL schema, ownership split between flick_api and flick_worker databases, request and reconciliation tables, and dialect rules.
 * [Deployment Target](deployment-target.md) - Generic k3s Kubernetes resources, Traefik retry/transport setup, initial OCI Always Free resource budgets, and multi-replica scaling boundaries.
 * [Environment Contract](env-contract.md) - Public contract for all runtime, build-time, CLI, PostgreSQL, Valkey, NATS, and named S3-compatible storage environment variables.

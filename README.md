@@ -72,6 +72,7 @@ export FLICK_SERVER=flick.makana.cc   # a bare host means https://
 # Passphrase-free link (key travels in #key=...)
 flick send "sk-live-example"
 kubectl get secret db -o jsonpath='{.data.password}' | base64 -d | flick send
+printf '%s' "$TOKEN" | flick send   # piped text is sent byte-exact; echo would add a newline
 
 # Passphrase-protected or file delivery
 flick send -passphrase -ttl 24h "the database password"
