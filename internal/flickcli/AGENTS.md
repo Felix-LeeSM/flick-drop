@@ -14,7 +14,8 @@ flows. `cmd/flick` handles flags and terminal I/O, then dispatches here.
 
 - `client.go`: HTTP client for `contracts/openapi.yaml`.
   `internal/flickcli/client.go:Client.SetUserAgent` sets the `User-Agent` header
-  on every request built by `newRequest` (`cmd/flick` sets `flick-cli/<version>`).
+  on every request built by `internal/flickcli/client.go:Client.newRequest`
+  (`cmd/flick/main.go:newClient` sets `flick-cli/<version>`).
 - `link.go`: Share-URL parsing and formatting, including fragment keys.
   `internal/flickcli/link.go:parseLinkURL` is the single scheme/host validator
   for share, live, and request links (accepts only `https://` and `http://`).
@@ -51,7 +52,7 @@ flows. `cmd/flick` handles flags and terminal I/O, then dispatches here.
   `FLICK_CASSETTE_RECORD=<deployment url>` with fake payloads and consumes every
   created secret so committed cassettes hold only dead tokens.
 - `SendOptions.Identity` and `RequestOptions.Identity`/`MemoIdentity`
-  (`send.go`, `request.go`) exist solely to pin keys during cassette recording.
+  (`internal/flickcli/send.go`, `internal/flickcli/request.go`) exist solely to pin keys during cassette recording.
   `cmd/flick` never sets them; callers must generate a fresh key per delivery
   (`docs/architecture/security-model.md`).
 

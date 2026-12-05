@@ -93,8 +93,8 @@ decision log, or multi-step verification record.
   database files, PVC dumps, and backup archives out of the repository. The sole
   named exception is the public demo URL in `README.md`, `README.ko.md`, and
   `README.ja.md`.
-- Keep public manifests generic; place production overlays in a private ops
-  repository or local overlay.
+- Keep public manifests generic. Real production overlays belong outside this
+  public repository until a private ops repository exists.
 
 ## Development Principles
 
@@ -106,12 +106,16 @@ decision log, or multi-step verification record.
   name, step narration, section dividers, and history notes.
 - Keep early implementation explicit and readable; add abstractions only when
   they remove real duplication or stabilize a contract.
-- Update docs, contracts, and env examples alongside behavior changes.
-- Make every `AGENTS.md` statement self-contained. Name the exact file, symbol,
+- Update docs, contracts, and env examples alongside behavior changes. Do not
+  let implementation drift away from the documented service boundaries.
+- Make every `AGENTS.md` statement explicit and self-contained. Name the exact file, symbol,
   env var, command, or value with its path (e.g.
   `internal/config/config.go:Load`, `FLICK_TRUSTED_PROXIES`,
   `web/src/lib/crypto/access.ts:KDF_ITERATIONS`). Avoid implied context, "as
-  mentioned above", bare cross-section pronouns, or unreferenced claims.
+  mentioned above" or "the above", bare pronouns ("this", "it", "that"
+  referring to another section), and asserted facts without a code or doc
+  reference. A reader landing in any directory must understand a statement
+  without reading another file.
 
 ## Web UI Accessibility and Layout Rules
 
@@ -129,7 +133,8 @@ decision log, or multi-step verification record.
   never widen the page or push controls off-screen at 360px or wider.
   - Wrap unbroken strings with `[overflow-wrap:anywhere]` or `break-all`.
     Tailwind `break-words` (`overflow-wrap: break-word`) does not shrink a
-    grid or flex item's minimum width.
+    grid or flex item's minimum width, so a 200-character word still widens
+    the page.
   - Truncate single-line values with `w-full truncate` (plus `min-w-0` on flex
     children) and put the full value in `title` (see `<input>` in
     `web/src/lib/components/UrlField.svelte`).

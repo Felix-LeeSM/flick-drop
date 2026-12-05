@@ -12,23 +12,26 @@ consumption, expiration, and cleanup decisions.
 
 ## Lifecycle
 
-A secret moves through four states:
+A secret moves through these states:
 
 - `active`: Ciphertext is present and openable until `expires_at`.
 - `pending_upload`: Large secret staged by `store.go:Store.CreateLarge` while
   awaiting `store.go:Store.Finalize`. The browser uploads to object storage via
   a presigned PUT whose signature pins `Content-Length`
   (`internal/storage/presigned.go:Client.PresignPUT`). `/finalize` HEADs the
-  object, checks that its size matches `store.go:CreateLargeInput.SizeBytes`,
-  and activates the row (`store.go:Store.activateSecretTx`).
-- **Reaped:** Hard-deleted by `reaper.go:Reaper` (see Expiration Reaper below).
+  object, checks that its size matches `store.go:CreateLargeInput.SizeBytes`
+  (the exact age file length the client announced at create), and activates the row (`store.go:Store.activateSecretTx`).
+- **Reaped:** Hard-deleted by `reaper.go:Reaper`, described in the
+  `## Expiration Reaper` section of `internal/secrets/AGENTS.md`.
 - **Opened:** Forgotten on read. `store.go:Store.OpenTx` deletes the `secrets`
   row, its inline payload (cascade), and its `secret_management` row inside the
-  open transaction, so later requests receive `ErrNotFound` or
-  `ErrManagementUnavailable`. For streaming object-storage bodies, a
-  `secret_open_grace` row (`object_key`, `grace_until` via `age.go:openObjectGrace`)
-  protects the object until `reconciliation.go:protectObjectTx` clears it and
-  `management.go:purgeManagementTx` deletes it after the deadline.
+  open transaction, so every later request for the ID gets the unknown-ID
+  response (`ErrNotFound`, `ErrManagementUnavailable`). An object-storage body
+  that may still be streaming gets a `secret_open_grace` row holding only
+  `object_key` and `grace_until` (`age.go:openObjectGrace`).
+  `reconciliation.go:protectObjectTx` reads that row and keeps the object while
+  `grace_until` is in the future; `management.go:purgeManagementTx` deletes the
+  row after the deadline.
 
 Small payloads (at or below the inline threshold) store inline `bytea` rows in
 `secret_payloads.ciphertext` (`store.go:Store.Create`, backend

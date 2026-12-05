@@ -55,7 +55,8 @@ Display languages for the web app: English (`en`), Korean (`ko`), and Japanese (
   non-English language is sufficient to prove a screen reacts to locale changes.
   Browser tests running on `vite dev` import a catalog via
   `await import('/src/lib/i18n/messages/ko/index.ts')` inside `page.evaluate`.
-- `catalogs.test.ts` validates every language against `en`: every key must exist
-  with matching shape (string, array length, or phrase-function arity) and no
-  empty strings. Keep one catalog object per language so this comparison does
-  not require loading split scopes separately.
+- `catalogs.test.ts` is the only place every language is checked. It validates
+  every catalog against `en`: every key must exist with matching shape (string,
+  array length, or phrase-function arity) and no empty strings. Keep one
+  catalog object per language; splitting it into separately loaded scopes would
+  mean loading every scope before this comparison.

@@ -16,7 +16,7 @@ protocol, Valkey schema, presence-lease, and pod-to-pod stream details live in
 
 - `internal/piperelay/coordinator.go`: `Coordinator` public API (`Init`, `Join`,
   `Status`, `Wait`, `Select`, `Decline`, `Leave`, `Cancel`, `ActiveSessions`,
-  `Drain`, `Close`, and `cleanOnce`).
+  `Drain`, `Close`) plus the unexported cleanup tick `cleanOnce`.
 - `internal/piperelay/room.go`: Valkey room hash (`{Namespace}room:{roomID}`),
   CAS and Pub/Sub Lua scripts (`casRoomScript`, `createRoomScript`,
   `acquireLeaseScript`, `releaseLeaseScript`), `roomHub`, `settle`, and
@@ -67,7 +67,7 @@ protocol, Valkey schema, presence-lease, and pod-to-pod stream details live in
   retains slots up to `MaxPendingPerNetwork` per network; the sender can
   `Decline` them. A replica killed without `SIGTERM` leaves open `Status` calls
   counted for up to `pipeStatusMaxHold` (10 s, `internal/httpapi/piperelay.go`)
-  + `PresenceTimeout` (10 s), during which the same connection may receive
+  plus `PresenceTimeout` (10 s), during which the same connection may receive
   `ErrPollInProgress`.
 - **Recipient privacy and logging:** Never return a connection's `age1pq1…`
   recipient (`JoinClient.Recipient`, shape-checked by

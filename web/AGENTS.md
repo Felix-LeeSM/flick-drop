@@ -111,10 +111,12 @@ Frontend application built with SvelteKit.
   `src/routes/m/[id]/+page.svelte` remounts on ID or fragment change.
 - **Leave-page warning and link separation:** Until the recipient link is
   handed off (`UrlField` `oncopied`, `NativeShareButton` `onshared`, QR open,
-  or manual copy), `ManageSecretPage.svelte` warns via SvelteKit
-  `beforeNavigate`. Keep recipient-sharing and management-link actions separate;
-  never share the management URL as the recipient URL or send a management
-  token to `/open`.
+  or manual copy), `src/lib/components/ManageSecretPage.svelte` warns via
+  SvelteKit `beforeNavigate`; keep that warning, which
+  `contracts/sender-management-v1.md` requires. Keep recipient-sharing and
+  management-link actions separate, as the same contract requires; never share
+  the management URL as the recipient URL or send a management token to
+  recipient `/open`.
 - **Live relay receiver key:** `src/lib/crypto/pipe.ts:createPipeReceiverKey`
   stays in that receive attempt's memory only
   (`src/lib/components/ReceiveCodeModal.svelte:joinAndReceive`). Never put it in

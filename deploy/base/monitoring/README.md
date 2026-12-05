@@ -99,10 +99,11 @@ serves the query API and `vmui` on `:8428`.
 
 It replaces full Prometheus on ~1 GiB nodes (128Mi request, 384Mi limit,
 `--memory.allowedPercent=70`, 14-day retention). Per-container cAdvisor series
-arrive separately via remote write from `alloy-cadvisor` to `/api/v1/write`, so
-`vmsingle` needs no Kubernetes API access or RBAC.
+arrive separately via remote write from `alloy-cadvisor` to `/api/v1/write`;
+the `nodes/metrics` RBAC belongs to `alloy-cadvisor`.
 
-Static and `dns_sd` scrape targets:
+`vmsingle` uses static and `dns_sd` scraping instead of Kubernetes service
+discovery, so it needs no Kubernetes API access and no RBAC. Its targets:
 
 - `vmsingle` (`127.0.0.1:8428`): Internal metrics.
 - `flick-api` (`flick-api-headless.flick.svc.cluster.local:8080/metrics`):
@@ -276,7 +277,9 @@ IPs to `kube_pod_info`.
   the single `kube-state-metrics` replica dies, Ready series go stale, so `up=0`
   keeps the panel at 1 until the replica reschedules (~5 minutes with default
   eviction timeout). Failed `node-exporter` scrapes cannot substitute because
-  the headless Service drops NotReady pods from DNS within about a minute.
+  the headless Service drops a dead node's NotReady pod from DNS (expected
+  within about a minute from the node lifecycle defaults; not measured here),
+  so the target vanishes instead of reporting `up=0`.
   During a `kube-state-metrics` restart or outage, the panel briefly reads 1 and
   cannot detect a second dead node until rescheduling completes.
 - **Restart panels:** `컨테이너 재시작(최근 24시간)` and
@@ -289,12 +292,14 @@ IPs to `kube_pod_info`.
   Grafana Labs-signed plugin from `grafana.com` on every start. Because the
   image runs `bash -e`, an unreachable `grafana.com` crash-loops Grafana. The
   plugin ID is intentionally unpinned because `grafana.com` publishes no version
-  history for it and a `@version` suffix returns `404: Plugin not found`. Other
-  panels do not depend on it.
+  history for it and a `@version` suffix returns `404: Plugin not found` and
+  crash-loops the pod (#372). The unpinned ID installs the catalog's latest
+  version, which the dashboards are built against. Other panels do not depend
+  on it.
 - **Datasources, auth, and storage:** `vmsingle` and `loki` datasources are
   provisioned automatically. Anonymous access is disabled, and admin credentials
   come from the `grafana-admin` Secret (replace the base placeholder in the ops
   overlay before exposing ingress). Base ingress uses `grafana.localhost`; the
   ops overlay patches it to `grafana.<domain>` with cert-manager TLS. Grafana
-  uses `emptyDir` intentionally so provisioning rebuilds state on restart and
-  unsaved UI edits are discarded.
+  data is an `emptyDir` on purpose: provisioning recreates everything except
+  saved dashboard edits, which do not survive a restart by design.

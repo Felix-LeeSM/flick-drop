@@ -17,13 +17,14 @@ for both `flick_api` and `flick_worker`.
 - **UTC `timestamptz` scanning:** `postgres.go:OpenPostgres` registers a
   `timestamptz` codec with `ScanLocation: time.UTC` on every connection so
   scanned timestamps never inherit the host's `time.Local` before entering UTC
-  JSON and headers (`postgres_test.go:TestOpenPostgresScansTimestamptzAsUTC`).
+  JSON and headers
+  (`internal/db/postgres_test.go:TestOpenPostgresScansTimestamptzAsUTC`).
 - **Startup retry:** `postgres.go:OpenPostgres` retries its initial ping once
   per second for up to 30 seconds (`postgresStartupWait`) to tolerate
   Kubernetes `NetworkPolicy` admission lag (`deploy/base/postgres.yaml`). A
   wrong DSN still fails with the last error
-  (`TestOpenPostgresWaitsForAPostgresThatIsNotReachableYet`,
-  `TestOpenPostgresFailsOnceTheStartupWaitIsOver`).
+  (`internal/db/postgres_test.go:TestOpenPostgresWaitsForAPostgresThatIsNotReachableYet`,
+  `internal/db/postgres_test.go:TestOpenPostgresFailsOnceTheStartupWaitIsOver`).
 - **Advisory-locked migrations:** `migrations.go:MigrateAPI` owns `flick_api`
   and `migrations_worker.go:MigrateWorker` owns `flick_worker`. Each acquires a
   session-level `pg_advisory_lock($1)` and calls `pg_advisory_unlock` on the

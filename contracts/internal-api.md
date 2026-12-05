@@ -39,18 +39,22 @@ capped at 64 KiB with exact fields:
 
 - **`backend`:** Required configured backend name from `FLICK_STORAGE_BACKENDS`
   (copied from the job event by `internal/worker/cleanup.go:AcknowledgeObjectCleanup`).
-  Empty `backend` returns `400`. An unknown backend matches no claim and
-  returns `204`.
+  An absent or empty `backend` returns `400`
+  (`internal/secrets/reconciliation.go:AcknowledgeObjectCleanup`,
+  `internal/requests/cleanup.go:AcknowledgeObjectCleanup`). The API does not
+  check the value against its configured names; an unknown backend matches no
+  claim and returns the same `204` as a missing claim.
 - **Validation:** `job_id` must be nonblank, and `object_key` must sit under
   `managed/secrets/` or `managed/requests/` with a nonempty suffix. Unknown
   fields, malformed JSON, or other namespaces return `400`. Database errors
-  return `503`.
+  return `503`, never an acknowledgement.
 - **Idempotent fencing:** Returns `204` with no body and deletes only the
   matching `(backend, object_key, job_id)` row in
   `object_reconciliation_pending_v2` (sender) or
   `request_reconciliation_pending_v2` (request). One namespace never clears the
-  other. Missing claims, duplicate acks, and stale job IDs return `204` without
-  clearing newer claims or altering delivery state.
+  other, because the key prefix selects the owner. Missing claims, duplicate
+  acks, and stale job IDs return `204` without clearing a newer claim for the
+  key. The request never removes objects or alters delivery state.
 
 ### Worker Ordering and Upgrade Rules
 

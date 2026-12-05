@@ -47,8 +47,10 @@ file > 1 MiB:   S3-compatible object storage when enabled
 max file size:  256 MiB
 ```
 
-When object storage is disabled, the web app and CLI accept files only up to
-the inline threshold.
+When object storage is disabled, the local web flow accepts files only up to
+the inline threshold. The CLI does not pre-check this: a larger file fails when
+the server returns no presigned upload (`internal/flickcli/send.go`,
+`internal/flickcli/request.go`).
 
 No API path buffers a large body in memory, and both browser and CLI stream
 encryption and decryption. The 256 MiB ceiling is therefore bounded by transfer
@@ -157,7 +159,9 @@ inline/object storage bounded by the original request deadline:
   independent per-backend cursor and pending-claim table, scanning one bounded
   page of `managed/requests/` every reaper tick even if expiry or sender scans
   fail. Terminal worker acks fence claims by job ID, and repeated listing
-  catches late PUTs even after request metadata expires.
+  continues after request metadata expires, so late PUTs receive new cleanup
+  jobs indefinitely. Request objects are never swept using sender-secret
+  live-row checks.
 
 ## Deletion Semantics
 
@@ -184,8 +188,8 @@ response.
   unavailable deliveries follow their documented retention.
 
 **Residual risk:** Deleted ciphertext bytes may remain on disk in PostgreSQL
-dead tuples until autovacuum reclaims them, or in backups. Runbooks document
-this residual risk.
+dead tuples until autovacuum reclaims them, or in backups. Runbooks must
+document this residual risk.
 
 Cleanup jobs are idempotent: missing secrets, missing inline payloads, missing
 objects, and already consumed/expired rows all succeed.
@@ -198,7 +202,8 @@ management lifecycle. Management token hashes and terminal outcomes (`locked`,
 payload cleanup preserves that outcome until expiry, while an open deletes the
 management record immediately (see Opened Means Forgotten above). Cancellation
 removes the live secret and inline payload in the same transaction as any
-object-delete job.
+object-delete job. No account history or content-retention extension is
+introduced.
 
 Managed S3 payloads live under the exclusive, never-reused
 `managed/secrets/{id}` prefix:
@@ -209,14 +214,21 @@ Managed S3 payloads live under the exclusive, never-reused
   deletes via the outbox.
 - **State and fencing:** The API stores one generation-fenced cursor per
   backend (`object_reconciliation_cursor_v2`) and one pending job ID per
-  backend and key (`object_reconciliation_pending_v2`) in
-  `internal/secrets/reconciliation.go`. Invalid provider cursors restart a
-  pass; other listing failures retain state for retry. Expiry and listing run
-  in separate bounded batches per tick so one failure does not block the other.
+  backend and key (`object_reconciliation_pending_v2`), both read and written
+  by `internal/secrets/reconciliation.go`. Persisted pagination and pending
+  claims survive restarts. Invalid provider cursors restart a pass; other
+  listing failures retain the cursor and claims for retry. Expiry and listing
+  run in separate bounded batches per tick, so a failed expiry batch does not
+  prevent listing.
 - **Acknowledgements and scope:** Workers acknowledge terminal receipts via the
   [internal API](../../contracts/internal-api.md), allowing a fresh job ID if a
-  late PUT reappears. Legacy keys outside `managed/secrets/` are ignored.
-  Reconciliation removes current objects only; provider versions, replicas,
+  late PUT reappears. No finite PUT completion deadline or permanently
+  retained secret tombstone is assumed. Legacy keys outside `managed/secrets/`
+  are ignored. Reconciliation removes current objects only; provider versions, replicas,
   backups, and retention locks remain operator-owned residual risks. Failed
-  listing or blocked deletion stays visible and retryable and never counts as
-  erasure.
+  listing or blocked deletion must stay visible and retryable and never counts
+  as erasure.
+- **Permissions and bucket settings:** Managed storage adds prefix listing to
+  the existing Get/Put/Delete permissions. No new bucket-setting startup gate
+  or automatic policy change is introduced. Provider lifecycle is an optional
+  backstop, not an assumed configuration or deletion SLA.

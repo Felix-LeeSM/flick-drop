@@ -39,17 +39,20 @@ Generic k3s-compatible Kubernetes manifests for self-hosting Flick.
   `flick-worker-data` claims).
 - **Config and secrets:** `ConfigMap/flick-config`, `Secret/flick-secrets`
   (internal token, metrics token, Valkey key salt), `Secret/flick-db-api` and
-  `Secret/flick-db-worker` (one role password each; `api.yaml` and `worker.yaml`
-  assemble `FLICK_DATABASE_URL` and `FLICK_WORKER_DATABASE_URL` from their own
+  `Secret/flick-db-worker` (one role password each; `deploy/base/api.yaml` and
+  `deploy/base/worker.yaml` assemble `FLICK_DATABASE_URL` and `FLICK_WORKER_DATABASE_URL` from their own
   role secret only), and `Secret/flick-db-admin` (postgres superuser).
-- **Ingress and Traefik (`deploy/base/traefik.yaml`):** `Ingress/flick`,
-  `ServersTransport/flick-backends`, and `Middleware/flick-retry`
-  (`traefik.io/v1alpha1` CRDs bundled with k3s). Traefik opens a fresh backend
-  connection per request with a 2 s dial timeout and retries requests that never
-  reached a pod on another replica. The annotations
-  `traefik.ingress.kubernetes.io/service.serverstransport` and
-  `traefik.ingress.kubernetes.io/router.middlewares` reference
-  `flick-<name>@kubernetescrd`, assuming namespace `flick`.
+- **Ingress and Traefik:** `Ingress/flick` (`deploy/base/ingress.yaml`), plus
+  `ServersTransport/flick-backends` and `Middleware/flick-retry`
+  (`deploy/base/traefik.yaml`; `traefik.io/v1alpha1` CRDs bundled with k3s).
+  Traefik opens a fresh connection per request to the `Service/flick-api` and
+  `Service/flick-web` pods with a 2 s dial timeout and retries a request that
+  never reached a pod on the other replica. The annotation
+  `traefik.ingress.kubernetes.io/service.serverstransport` on both
+  `Service/flick-api` and `Service/flick-web` and the annotation
+  `traefik.ingress.kubernetes.io/router.middlewares` on `Ingress/flick`
+  reference them as `flick-<name>@kubernetescrd`, so they assume namespace
+  `flick`.
 
 ## Replicas and Rollout
 
@@ -81,7 +84,8 @@ specific nodes in a private overlay.
   that document whenever container `resources` in `deploy/base/` change.
 - Keep the baseline deployable without a managed database.
 - PostgreSQL and NATS JetStream require persistent volumes; Valkey must never
-  mount one.
+  mount one. Object payload retention must match the documented cleanup model
+  in `docs/architecture/storage-model.md`.
 - Verify S3-compatible object storage behavior (OCI Object Storage in
   S3-compatibility mode) against a real development bucket rather than relying
   solely on MinIO.

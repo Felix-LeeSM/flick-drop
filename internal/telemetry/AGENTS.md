@@ -55,8 +55,8 @@ collector design, worker metrics listener, and W3C trace propagation details.
   `internal/secrets/store.go:Store.recordFailedAccessTx`), which has no HTTP
   reader.
 - Trace span attributes may carry bounded request metadata (HTTP route template,
-  content kind, storage backend, status), never secrets, salts, or access
-  proofs.
+  content kind, storage backend, status) but, like logs and metrics, never
+  ciphertext, passphrases, derived keys, KDF salts, or access proofs.
 - Never include client IP addresses or delivery IDs in logs, metric labels, or
   span attributes, and never add a toggle to enable them.
 - `internal/httpapi/ratelimit.go` keeps raw client networks in process memory

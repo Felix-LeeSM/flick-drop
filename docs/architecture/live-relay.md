@@ -131,7 +131,11 @@ Valkey runs with `--save "" --appendonly no` so nothing writes to disk.
 - **Excluded fields:** Valkey never holds ciphertext, encrypted filenames,
   6-digit codes, sender tokens, stream secrets, or raw client hashes.
   `internal/piperelay/stream_test.go:TestStream_ValkeyHoldsNoCiphertextCodeOrToken`
-  inspects every Valkey key mid-stream to verify this.
+  dumps every Valkey key mid-stream and checks the values for the ciphertext,
+  the encrypted filename, the sender token, and the raw client hashes, and the
+  key names for the code. The stream secret is excluded by construction: it
+  exists only inside `Send` and its outgoing request, so Valkey holds no more
+  than the SHA-256 that `Send` writes.
 - **Retention and network isolation:** Rooms expire 1 minute after their
   deadline (3-minute window or `maxTransferDuration`), and ended rooms remain
   for 1 minute as tombstones so waiting devices see the outcome. Because anyone
@@ -216,10 +220,15 @@ implemented.
   `internal/httpapi/piperelay.go:pipeJoinClient`) for the room's lifetime. This
   coarse block can also affect another device sharing the same NAT or IPv6
   `/64` and browser string, and can be bypassed by changing network or
-  User-Agent (the sender can decline again). The declined browser stores
-  `SHA-256(code + sessionExpiresAt)` in `sessionStorage`
-  (`web/src/lib/state/pipe-declined.ts`) so reloads do not re-join; no raw code
-  or key is stored.
+  User-Agent (the sender can decline again).
+- **Declined-code memory:** The declined browser stores an entry keyed by the
+  SHA-256 of the code alone, with `sessionExpiresAt` (computed once when
+  `/join` answered) as its value, in `sessionStorage`
+  (`web/src/lib/state/pipe-declined.ts:codeKey`), so a reload does not ask
+  again and the entry lapses with that session. The entry never holds the code
+  itself or any key. A 6-digit code's hash is brute-forceable, so the entry is
+  treated as no more secret than the code the user already typed on that
+  device.
 - **No burn on rejected receivers:** Wrong 6-digit codes never match a room.
   Late, extra, declined, idle, room-full (`409 room_full`), or network-full
   receivers never end or burn a session. Online guessing is bounded by the
@@ -227,7 +236,9 @@ implemented.
   `410 expired` once the window closes.
 - **Active streams are never burned:** Once streaming begins, `Cancel` returns
   `409 streaming` and `settle` skips the room until `MaxTransferDuration`
-  (10 minutes). `Cancel`, TTL settlement, and stream start all use Valkey CAS
+  (10 minutes). `Cancel`, TTL settlement, and stream start all use Valkey CAS,
+  so a cancel racing a starting stream either ends the session before any byte
+  flows or loses with `409 streaming`
   (`TestCoordinator_CancelRacingSendNeverCutsAStream`). Only stream failure,
   peer disconnect, or replica shutdown exceeding
   `cmd/flick-api/main.go:shutdownTimeout` (50 s) ends an active stream.
@@ -276,7 +287,8 @@ and `flick join` remain supported with a one-line stderr deprecation notice.
   (Ctrl-C, encryption error, failed `/send`, dropped poll) sends best-effort
   `/cancel` without re-encrypting or re-selecting. A `409 not_pending` on
   select/decline keeps polling. Both long polls retry one 5xx or dropped
-  connection, matching `web/src/lib/crypto/pipe.ts:fetchLongPoll`.
+  connection and never an abort or a 4xx, matching
+  `web/src/lib/crypto/pipe.ts:fetchLongPoll`.
 
 ### Receiving (`flick open <code>`)
 

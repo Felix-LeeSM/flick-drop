@@ -14,7 +14,7 @@ are served on `/metrics` (`internal/telemetry`).
 
 ## Boundary
 
-- `usage.go:Increment` is the sole writer of `usage_counters`. `internal/secrets`
+- `internal/usage/usage.go:Increment` is the sole writer of `usage_counters`. `internal/secrets`
   and `internal/requests` call it inside their state-change transactions,
   passing `*sql.Tx` as the `Counter` handle so counter updates commit or roll
   back with the row they describe (matching `internal/db/storage_usage.go`).
@@ -28,4 +28,4 @@ are served on `/metrics` (`internal/telemetry`).
   usage events, whereas live inventory comes from `secrets` and `requests`.
 - Never import `internal/secrets` or `internal/requests` from `internal/usage`
   (dependency flows the other way). Shared kind strings (`'text'`, `'file'`)
-  are pinned by a comment at `usage.go:secretKindFile`.
+  are pinned by a comment at `internal/usage/usage.go:secretKindFile`.

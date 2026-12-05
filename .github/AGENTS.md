@@ -42,10 +42,12 @@ any new check within that budget. See `docs/architecture/ci-testing.md`
 ## Review Gate Policy
 
 - Trigger on `pull_request` for metadata checks only, keeping checkout pinned
-  to the base commit so PR head code is never built, tested, or executed.
+  to the base commit so PR head code is never built, tested, or executed. The
+  gate switched from `pull_request_target` on 2026-11-16, after that pipeline
+  began failing at startup for this repository following a GitHub incident.
 - Keep workflow `permissions` least-privilege.
 - Require a `## Flick Subagent Review` PR comment authored after the latest
   commit and naming the exact PR head SHA.
 - Publish the required `Review gate` commit status against the PR head SHA.
-- Apply `review:approved` only after the approving subagent review comment;
-  `review:changes-requested` blocks merge.
+- Apply `review:approved` only after the latest approving subagent review
+  comment; `review:changes-requested` blocks merge.

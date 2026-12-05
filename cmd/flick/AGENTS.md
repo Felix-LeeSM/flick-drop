@@ -36,7 +36,8 @@ telemetry.
   `internal/flickcli/pipe.go:ParseLiveLink` routes live codes to
   `cmd/flick/main.go:joinLive`. A 128-bit secret ID is never 6 digits
   (`docs/architecture/implementation-choices.md`), so formats never collide.
-- **Request links (`runRequest`, `runSubmit`, `runReceive`):** Print labeled
+- **Request links (`cmd/flick/main.go` `runRequest`, `runSubmit`,
+  `runReceive`):** Print labeled
   descriptions on stderr and bare links on stdout. `flick receive -` (or piped
   stdin) reads the retrieval link from stdin to keep its fragment key out of
   shell history.
@@ -48,7 +49,8 @@ telemetry.
   remote host in source; users set `FLICK_SERVER` or `-server` (the public demo
   `https://flick.makana.cc/` in `README.md` is the only named domain exception).
 - **Legacy env/flag:** `cmd/flick/main.go:defaultServer` falls back to
-  `FLICK_URL` only when `FLICK_SERVER` is unset; `serverFlag.given` refuses
+  `FLICK_URL` only when `FLICK_SERVER` is unset;
+  `cmd/flick/main.go:serverFlag.given` refuses
   `-server` and `-url` together.
 - `cmd/flick/main.go:normalizeServer` prepends `https://` when no scheme is
   given (`flick.example`, `flick.example:8443`); plain `http://` must be

@@ -167,9 +167,10 @@ threat model.
   `internal/httpapi/piperelay.go:validPipeRecipient` (`400 invalid_recipient`
   otherwise) and disclosed only to the sender via `GET /api/pipe/wait`.
 - **Sender encryption and wire mapping:** Sender encrypts the stream and
-  optional filename to that recipient (`encryptToRecipient`,
-  `encryptPipeFilename` in `web/src/lib/state/pipe-relay.svelte.ts:streamPayload`)
-  and sends raw age bytes to `POST /api/pipe/send` (`Content-Type:
+  optional filename to that recipient in
+  `web/src/lib/state/pipe-relay.svelte.ts:streamPayload`, using
+  `web/src/lib/crypto/age.ts:encryptToRecipient` and
+  `web/src/lib/crypto/pipe.ts:encryptPipeFilename`, and sends raw age bytes to `POST /api/pipe/send` (`Content-Type:
   application/octet-stream`, `Flick-Kind`, `Flick-Encrypted-Filename`).
   `GET /api/pipe/receive` returns the same raw stream and headers.
 - **Known limit:** Recipient exchange is not authenticated against an actively

@@ -28,8 +28,9 @@ Flick exists for temporary handoff, not long-term storage.
 Core goals:
 
 - Keep secrets only as long as needed.
-- Never store plaintext secrets, passphrases, derived keys, or plaintext
-  filenames on the server.
+- Never store plaintext secrets or plaintext filenames on the server.
+- Never send passphrases or derived keys to the API, worker, NATS, OCI, logs,
+  or metrics.
 - Default to one-time open or one-time download.
 - Purge consumed and expired data automatically.
 - Keep credentials and private deployment settings outside the public
@@ -54,6 +55,10 @@ https://drop.example.com/s/abc123#key=AGE-SECRET-KEY-PQ-1...
   ID. The browser wraps the key with age `scrypt` and sends a separate PBKDF2
   access proof so the server never sees the passphrase or key.
 
+Either way, the API, ingress logs, NATS messages, the databases, and object
+storage never receive the passphrase, the derived key, or the decryption
+identity.
+
 Additional flows documented in detail under `docs/architecture/`:
 
 - **Request links (`/request`, `/r/{id}`):** See
@@ -70,9 +75,10 @@ The server should never know the plaintext secret, passphrase, or derived key.
 
 Clients encrypt payloads locally in 64 KiB chunks using the
 [age format v1](contracts/age-format-v1.md) contract and display nothing until
-the final chunk authenticates. Opened secrets are deleted in the open
-transaction, and an asynchronous cleanup worker removes expired rows and
-object-storage bodies. See [security model](docs/architecture/security-model.md)
+the final chunk authenticates. The API deletes an opened secret's row in the
+open transaction, and the `flick-api` reaper hard-deletes expired rows. The
+worker receives object-delete jobs through NATS JetStream and deletes the
+object-storage bodies of opened, revoked, or expired secrets. See [security model](docs/architecture/security-model.md)
 for the full threat model and residual risk.
 
 ## Runtime and Storage Overview

@@ -39,13 +39,13 @@ Local development setup:
 | --- | --- |
 | `FLICK_API_ADDR` | API listen address. |
 | `FLICK_METRICS_TOKEN` | Bearer token guarding `/metrics` on both the API and the worker's dedicated metrics listener. Separate from `FLICK_INTERNAL_TOKEN` for least privilege. Empty fails closed (`401`). |
-| `FLICK_DATABASE_URL` | Required PostgreSQL DSN for the API-owned `flick_api` database as the least-privilege `flick_api` role (`pgx/v5/stdlib`, `CGO_ENABLED=0`). API fails fast if unset. Local defaults match `compose.yaml` + `scripts/dev/postgres-init.sql`; Kubernetes `deploy/base/api.yaml` builds it from `Secret/flick-db-api` `password`. |
+| `FLICK_DATABASE_URL` | Required PostgreSQL DSN for the API-owned `flick_api` database as the least-privilege `flick_api` role (`pgx/v5/stdlib`, `CGO_ENABLED=0`). API fails fast if unset and has no local file fallback. Local defaults match `compose.yaml` + `scripts/dev/postgres-init.sql`, and `scripts/dev/up.sh` exports them. Kubernetes `deploy/base/api.yaml` builds it from `Secret/flick-db-api` `password`, which must be URL-safe, so the API pod never holds the worker's credentials. |
 | `FLICK_VALKEY_ADDR` | Valkey `host:port` for the shared rate limiter and live-transfer rendezvous (`internal/httpapi/ratelimit.go`, `internal/piperelay/`). Empty falls back to per-process rate limiting and makes `/api/pipe/*` return `503`. |
 | `FLICK_RATELIMIT_KEY_SALT` | Secret salt mixed (HMAC-SHA-256) into Valkey rate-limit keys, live-transfer room keys, and client hashes so Valkey never stores raw client networks or 6-digit codes. Required when `FLICK_VALKEY_ADDR` is set and shared across all replicas; rotating it resets active buckets and orphans in-flight live rooms (up to 3 minutes). |
-| `FLICK_INTERNAL_HTTP_PORT` | Port for the API live-transfer stream listener (`/internal/pipe/stream/{roomID}`, `internal/piperelay/stream.go`), identical across replicas. Default `8081` (`1..65535`). Runs whenever live transfer is enabled, binds only `FLICK_POD_IP` (`127.0.0.1` outside k8s), requires `FLICK_INTERNAL_TOKEN` and the stream secret, and must remain cluster-internal. |
+| `FLICK_INTERNAL_HTTP_PORT` | Port for the API live-transfer stream listener (`/internal/pipe/stream/{roomID}`, `internal/piperelay/stream.go`), identical across replicas. Default `8081` (`1..65535`). Runs whenever live transfer is enabled, binds only `FLICK_POD_IP` (`127.0.0.1` outside k8s), requires `FLICK_INTERNAL_TOKEN` and the stream's one-time secret, and must stay unreachable from outside the cluster or host. |
 | `FLICK_POD_IP` | IP literal advertised in Valkey for this replica's stream listener, injected from Kubernetes Downward API (`status.podIP`). Empty advertises `127.0.0.1`; hostnames fail startup. |
-| `FLICK_PAYLOAD_INLINE_MAX_BYTES` | Maximum age file size stored inline in `secret_payloads.ciphertext` (`bytea`). Minimum is an empty age file (`4128` bytes, `secrets.MaxCiphertextBytes(0)`). `/api/config` and client fallbacks advertise the largest plaintext that fits (`secrets.MaxPlaintextBytes`, `1044208` for the 1 MiB default). |
-| `FLICK_MAX_FILE_BYTES` | Pre-encryption upload hard limit in bytes (S3 cap adds age overhead via `secrets.MaxCiphertextBytes`). When `FLICK_STORAGE_BACKENDS` is empty, `/api/config` advertises the inline plaintext limit instead. Raising this also requires keeping `deploy/base/api.yaml`'s `/tmp` `emptyDir` `sizeLimit` at least twice the age size. |
+| `FLICK_PAYLOAD_INLINE_MAX_BYTES` | Maximum age file size stored inline in `secret_payloads.ciphertext` (`bytea`). Minimum is an empty age file (`4128` bytes, `secrets.MaxCiphertextBytes(0)`); smaller values fail startup. `/api/config` and client fallbacks advertise the largest plaintext that fits (`secrets.MaxPlaintextBytes`, `1044208` for the 1 MiB default). |
+| `FLICK_MAX_FILE_BYTES` | Pre-encryption upload hard limit in bytes (S3 cap adds age overhead via `secrets.MaxCiphertextBytes`). When `FLICK_STORAGE_BACKENDS` is empty, `/api/config` advertises the inline plaintext limit instead. Raising this also requires keeping `deploy/base/api.yaml`'s `/tmp` `emptyDir` `sizeLimit` at least twice the age size, or a full spool evicts the pod. |
 | `FLICK_DEFAULT_TTL_SECONDS` | Default secret TTL in seconds. |
 | `FLICK_MIN_TTL_SECONDS` | Minimum secret TTL in seconds. |
 | `FLICK_MAX_TTL_SECONDS` | Maximum secret TTL in seconds. |
@@ -98,7 +98,7 @@ rate limiting falls back to per-process memory and only `/api/pipe/*` returns
 | Variable | Purpose |
 | --- | --- |
 | `FLICK_WORKER_DB_PATH` | Retired. No code reads it; superseded by `FLICK_WORKER_DATABASE_URL`. |
-| `FLICK_WORKER_DATABASE_URL` | Required PostgreSQL DSN for the worker-owned `flick_worker` database as the least-privilege `flick_worker` role. Worker fails fast if unset. Local defaults match `compose.yaml` + `scripts/dev/postgres-init.sql`; Kubernetes `deploy/base/worker.yaml` builds it from `Secret/flick-db-worker` `password`. |
+| `FLICK_WORKER_DATABASE_URL` | Required PostgreSQL DSN for the worker-owned `flick_worker` database as the least-privilege `flick_worker` role. Worker fails fast if unset. Local defaults match `compose.yaml` + `scripts/dev/postgres-init.sql`, and `scripts/dev/up.sh` exports them. Kubernetes `deploy/base/worker.yaml` builds it from `Secret/flick-db-worker` `password`, which must be URL-safe. |
 | `FLICK_INTERNAL_API_BASE_URL` | Internal API base URL. |
 | `FLICK_WORKER_METRICS_ADDR` | Worker `/metrics` listen address (`internal/config/config.go`). Default `:9091`; empty string disables the listener. Uses `FLICK_METRICS_TOKEN`. |
 
@@ -122,7 +122,7 @@ server processes:
 
 | Variable | Purpose |
 | --- | --- |
-| `FLICK_SERVER` | Server URL for `flick send` (including `-live`) and `flick request`, plus fallback when `flick open` receives a bare ID or 6-digit code. Full links (including `<server>/#code=<code>`) use the link's own origin. Bare hosts default to `https://`; `http://` is accepted only for `localhost`, `*.localhost`, and loopback IPs (`cmd/flick/main.go:normalizeServer`, `internal/flickcli/link.go:RequireSecureTransport`). `-server` (legacy `-url`) overrides it; default is `http://localhost:8080`. |
+| `FLICK_SERVER` | Server URL for `flick send` (including `-live`) and `flick request`, plus fallback when `flick open` receives a bare ID or 6-digit code. `flick open`, `flick submit`, and `flick receive` with a full link (including `<server>/#code=<code>`) use the link's own origin (`cmd/flick/main.go` `runOpen`, `runSubmit`, `runReceive`). A value without a scheme gets `https://`; `http://` must be written out and is accepted only for `localhost`, `*.localhost`, and loopback IPs (`cmd/flick/main.go:normalizeServer`, `internal/flickcli/link.go:RequireSecureTransport`). `-server` (legacy `-url`) overrides it; default is `http://localhost:8080`. |
 | `FLICK_URL` | Legacy alias for `FLICK_SERVER`, read only when `FLICK_SERVER` is unset (`cmd/flick/main.go:defaultServer`). |
 | `FLICK_PASSPHRASE` | Non-interactive passphrase replacing the terminal prompt. Set-but-empty is an error. Never sent to the API. |
 

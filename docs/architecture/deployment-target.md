@@ -75,16 +75,24 @@ Key wiring details:
   marks the node `NotReady`, dropping packets silently.
   `ServersTransport/flick-backends` opens a fresh backend connection per
   request (~1 ms in-cluster) with a 2-second dial timeout, and
-  `Middleware/flick-retry` retries up to 3 attempts when request headers never
-  reached a pod. Because no `status` retry condition is set, Traefik does not
-  buffer request bodies and never replays a `POST`, one-time open, or live
-  stream that already reached a backend. Requests already in flight on the dead
+  `Middleware/flick-retry` retries up to 3 attempts (under concurrent traffic
+  the round-robin can hand a retry to the dead pod again). Traefik retries only
+  a request whose headers never reached a pod, so a `POST`, an open-once
+  request, or a streaming live-transfer body is never sent twice. The retry
+  middleware sets no `status`, so Traefik does not buffer request bodies
+  either. In the 2026-11-18 failure drill (`k3s-killall.sh` on the node holding
+  one replica of each, a sequential 0.5 s probe on `GET /api/config`), every
+  probe during the outage returned 200, and probes that first picked the dead
+  pod took about 2.3 s instead of failing. Requests already in flight on the dead
   node still fail. `scripts/ci/k3d-smoke.sh` waits for Traefik CRDs before
   applying `deploy/k3d`.
 - **Opt-in monitoring:** `deploy/base/monitoring/` is excluded from
   `deploy/base/kustomization.yaml` and applied separately via
-  `kubectl apply -k deploy/base/monitoring`. See
-  `deploy/base/monitoring/README.md`.
+  `kubectl apply -k deploy/base/monitoring`. It adds `kube-state-metrics`,
+  `node-exporter`, VictoriaMetrics single (`vmsingle`), Loki, two Alloy
+  DaemonSets (`alloy` for logs, `alloy-cadvisor` for container usage), and
+  Grafana with its own `Ingress/grafana`. Components, scrape targets, and
+  resource requests are documented in `deploy/base/monitoring/README.md`.
 
 ## Initial Resource Budget
 
@@ -132,8 +140,10 @@ Base manifests stay node-agnostic; pin workloads in a private overlay. As a
 reference layout, the public demo overlay places the data tier (`postgres`,
 `valkey`, `nats`), `flick-worker`, `loki`, and one `flick-api` + `flick-web`
 replica on its larger Osaka arm64 node (~5.9 GiB), and the second `flick-api` +
-`flick-web` replica on its smaller Osaka amd64 node (~952 MiB), keeping all
-workloads in one region to avoid cross-region DB/NATS latency.
+`flick-web` replica on its smaller Osaka amd64 node (~952 MiB). It keeps these
+workloads off its Korea-region nodes, because cross-region RTT to the Osaka
+Postgres/NATS/S3 tier would tax every request. `loki` sits on the larger node
+to free memory on the smaller one.
 
 ## Free Tier Notes
 

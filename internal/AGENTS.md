@@ -17,15 +17,17 @@ Packages under `internal/` are code boundaries, not service boundaries.
 - `httpapi`: HTTP routing, handlers, and request/response mapping.
 - `secrets`: Secret lifecycle domain logic.
 - `requests`: API-owned request lifecycle, envelope validation, immutable large
-  uploads, and request object reconciliation (`store.go`, `validation.go`,
-  `large.go`, `cleanup.go`).
+  uploads, and request object reconciliation (`internal/requests/store.go`,
+  `internal/requests/validation.go`, `internal/requests/large.go`,
+  `internal/requests/cleanup.go`).
 - `storage`: S3-compatible object storage for large payloads.
   `internal/storage/registry.go:Registry` manages operator-named backends from
   `FLICK_STORAGE_BACKENDS` (such as `oci`, `r2`, or `minio`) and places new
   objects among them (inline ciphertext rows live in `internal/secrets`).
 - `piperelay`: Live transfer (`/api/pipe/*`) coordinator using non-persistent
-  Valkey waiting rooms (`room.go`) and replica-to-replica HTTP ciphertext
-  streaming (`stream.go`, `coordinator.go:Coordinator`) with no persistence.
+  Valkey waiting rooms (`internal/piperelay/room.go`) and replica-to-replica
+  HTTP ciphertext streaming (`internal/piperelay/stream.go`,
+  `internal/piperelay/coordinator.go:Coordinator`) with no persistence.
 - `events`: NATS JetStream publishing and consuming contracts.
 - `worker`: Worker job execution, retry, and idempotency logic.
 - `clientcrypto`: Client-side encryption for non-browser clients, mirroring
@@ -53,10 +55,16 @@ Packages under `internal/` are code boundaries, not service boundaries.
 - Keep `internal/` one level deep by default. Add nested directories only for
   stable subdomains and add a local `AGENTS.md` defining the boundary.
 - Never create `internal/common`, `internal/utils`, or `internal/shared`; name
-  packages after durable concepts from `docs/architecture/*`.
-- Do not use interfaces to blur data ownership between API and worker, and do
-  not add shared writer paths for convenience.
+  packages after the owned behavior and durable concepts from
+  `docs/architecture/*`, not temporary implementation tactics.
+- A package may expose interfaces for dependencies it owns, but must not use
+  interfaces to blur data ownership between API and worker. Data ownership is
+  stricter than package sharing: do not add shared writer paths for
+  convenience.
 - Use the transactional outbox plus NATS JetStream with small ID-based messages
-  for API-to-worker reliability. Never put ciphertext in NATS payloads.
+  for API-to-worker reliability. NATS payloads carry IDs and safe metadata
+  only; keep ciphertext in Postgres rows or object storage.
 - Prefer direct, readable domain flows over helper indirection in security,
   storage, cleanup, and consume paths.
+- Treat `internal/` packages as implementation modules behind documented
+  contracts, not as a second service graph.
