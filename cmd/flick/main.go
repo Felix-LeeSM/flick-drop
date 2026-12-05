@@ -55,6 +55,9 @@ hosts where the web app runs.
 Run "flick send" with nothing to send and it asks for the secret, its lifetime,
 and whether to protect it with a passphrase, one at a time.
 
+-file - reads the file from stdin, and -name sets the name the recipient sees:
+  tar czf - ./config | flick send -file - -name config.tgz
+
 A structured credential (what the web's login, card, identity, and custom
 forms produce) is sent as JSON carrying "v":1, a "type", and "fields":
   flick send -credential login.json
@@ -148,7 +151,8 @@ func run(args []string) error {
 
 func runSend(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("flick send", flag.ContinueOnError)
-	filePath := flags.String("file", "", "Encrypt and send this file instead of text")
+	filePath := flags.String("file", "", `Encrypt and send this file instead of text ("-" reads stdin)`)
+	fileName := flags.String("name", "", fileNameUsage)
 	credentialPath := flags.String("credential", "",
 		`Send this credential JSON file instead of text (FLCR1 prefix optional; "-" reads stdin)`)
 	askPassphrase := flags.Bool("passphrase", false,
@@ -167,6 +171,9 @@ func runSend(ctx context.Context, args []string) error {
 	if err := flags.Parse(hoistFlags(flags, args)); err != nil {
 		return err
 	}
+	if *fileName != "" && *filePath == "" {
+		return errNameWithoutFile
+	}
 	server, err := serverFlag.orDefault()
 	if err != nil {
 		return err
@@ -181,6 +188,7 @@ func runSend(ctx context.Context, args []string) error {
 		}
 		return sendLive(ctx, newClient(server), liveSendInput{
 			filePath:       *filePath,
+			fileName:       *fileName,
 			credentialPath: *credentialPath,
 			confirm:        *confirm,
 			args:           flags.Args(),
@@ -198,7 +206,6 @@ func runSend(ctx context.Context, args []string) error {
 	wantPassphrase := *askPassphrase
 
 	client := newClient(server)
-	limits := client.Config(ctx)
 
 	switch {
 	case *filePath != "":
@@ -208,13 +215,13 @@ func runSend(ctx context.Context, args []string) error {
 		if *credentialPath != "" {
 			return errors.New("send a file or a credential, not both")
 		}
-		file, err := os.Open(*filePath)
+		file, name, err := openFileInput(*filePath, *fileName)
 		if err != nil {
 			return err
 		}
 		defer file.Close()
 		opts.File = file
-		opts.FileName = fileNameOf(*filePath)
+		opts.FileName = name
 	case *credentialPath != "":
 		if flags.NArg() > 0 {
 			return errors.New("send a credential or text, not both")
@@ -241,6 +248,8 @@ func runSend(ctx context.Context, args []string) error {
 			}
 		}
 	default:
+		// Fetched only here so a refused -file - or credential input makes no request.
+		limits := client.Config(ctx)
 		text, err := readText(flags.Args(), limits.PayloadInlineMaxBytes)
 		if err != nil {
 			return err
@@ -491,13 +500,17 @@ func runRequest(ctx context.Context, args []string) error {
 
 func runSubmit(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("flick submit", flag.ContinueOnError)
-	filePath := flags.String("file", "", "Encrypt and send this file instead of text")
+	filePath := flags.String("file", "", `Encrypt and send this file instead of text ("-" reads stdin)`)
+	fileName := flags.String("name", "", fileNameUsage)
 	credentialPath := flags.String("credential", "",
 		`Send this credential JSON file instead of text (FLCR1 prefix optional; "-" reads stdin)`)
 	serverFlag := addServerFlag(flags, "Flick server URL; a bare host gets https:// (default: taken from the link)")
 	asJSON := flags.Bool("json", false, "Print the result as JSON")
 	if err := flags.Parse(hoistFlags(flags, args)); err != nil {
 		return err
+	}
+	if *fileName != "" && *filePath == "" {
+		return errNameWithoutFile
 	}
 	if flags.NArg() < 1 {
 		return errors.New("give the submission link (and optionally the text as one argument)")
@@ -524,13 +537,13 @@ func runSubmit(ctx context.Context, args []string) error {
 	opts := flickcli.SubmitOptions{Link: link}
 	switch {
 	case *filePath != "":
-		file, err := os.Open(*filePath)
+		file, name, err := openFileInput(*filePath, *fileName)
 		if err != nil {
 			return err
 		}
 		defer file.Close()
 		opts.File = file
-		opts.FileName = fileNameOf(*filePath)
+		opts.FileName = name
 	case *credentialPath != "":
 		if flags.NArg() > 1 {
 			return errors.New("send a credential or text, not both")
@@ -1050,6 +1063,32 @@ func newClient(server string) *flickcli.Client {
 	return client
 }
 
+const fileNameUsage = `File name the recipient sees with -file (default: the file's own name, or "stdin" for -file -)`
+
+var errNameWithoutFile = errors.New("-name applies only with -file")
+
+// "-" reads stdin so binary output can be piped in without a temporary file on disk.
+func openFileInput(path, name string) (io.ReadCloser, string, error) {
+	var file io.ReadCloser
+	fileName := fileNameOf(path)
+	if path == "-" {
+		if term.IsTerminal(int(os.Stdin.Fd())) {
+			return nil, "", errors.New("-file - reads the file from stdin, so pipe it in: tar czf - dir | flick send -file - -name dir.tgz")
+		}
+		file, fileName = io.NopCloser(os.Stdin), "stdin"
+	} else {
+		opened, err := os.Open(path)
+		if err != nil {
+			return nil, "", err
+		}
+		file = opened
+	}
+	if name != "" {
+		fileName = fileNameOf(name)
+	}
+	return file, fileName, nil
+}
+
 // The full path is local context the sender may not want to disclose.
 func fileNameOf(path string) string {
 	base := filepath.Base(path)
@@ -1072,6 +1111,7 @@ func clientVersion() string {
 // liveSendInput is what flick send -live read from its command line.
 type liveSendInput struct {
 	filePath       string
+	fileName       string
 	credentialPath string
 	confirm        string
 	args           []string
@@ -1113,13 +1153,13 @@ func sendLive(ctx context.Context, client *flickcli.Client, input liveSendInput)
 		if input.credentialPath != "" {
 			return errors.New("send a file or a credential, not both")
 		}
-		file, err := os.Open(input.filePath)
+		file, name, err := openFileInput(input.filePath, input.fileName)
 		if err != nil {
 			return err
 		}
 		defer file.Close()
 		opts.File = file
-		opts.FileName = fileNameOf(input.filePath)
+		opts.FileName = name
 	case input.credentialPath != "":
 		if len(input.args) > 0 {
 			return errors.New("send a credential or text, not both")
