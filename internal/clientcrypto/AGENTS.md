@@ -7,60 +7,49 @@ tags: [agent-guide, go, crypto]
 
 # `internal/clientcrypto/` Guide
 
-Client-side encryption for non-browser clients. This is the Go mirror of
-`web/src/lib/crypto/`, and nothing else.
+Client-side encryption for non-browser clients. This package is the Go mirror of
+`web/src/lib/crypto/` and nothing else.
 
-## What lives here
+## Package Layout
 
-- `age.go`: the secret format (`contracts/age-format-v1.md`) — hybrid
-  identity, passphrase-wrapped identity, streaming encrypt/decrypt. Interop
-  files in `tests/fixtures/age/` are opened by both this package and
+- `age.go`: Secret format (`contracts/age-format-v1.md`) covering hybrid
+  identities, passphrase-wrapped identities, and streaming encrypt/decrypt.
+  Interop files in `tests/fixtures/age/` are verified by both this package and
   `web/src/lib/crypto/age.test.ts`.
-- `access.go`: the Model A PBKDF2 access proof, checked against the
-  `access_proof` vector in `tests/fixtures/client-crypto-vectors.json`.
-- `fragment.go`: the Model B identity in a share URL fragment (`#key=...`).
-- `passphrase.go`: `GeneratePassphrase`, the twin of
-  `web/src/lib/crypto/passphrase.ts:generatePassphrase` (Crockford base32,
-  four hyphen-joined groups of four, 80 bits), used by
+- `access.go`: Model A PBKDF2 access proof, verified against the `access_proof`
+  vector in `tests/fixtures/client-crypto-vectors.json`.
+- `fragment.go`: Model B identity encoding for share URL fragments (`#key=...`).
+- `passphrase.go`: `GeneratePassphrase`, mirroring
+  `web/src/lib/crypto/passphrase.ts:generatePassphrase` (Crockford base32, four
+  hyphen-joined groups of four, 80 bits); used by
   `flick send -generate-passphrase`.
-- `requests.go`: request-link recipient handling, the twin of
-  `web/src/lib/crypto/requests.ts` — canonical `age1pq1…` recipient parsing
-  (`ParseRecipient`), the SHA-256 recipient fingerprint
-  (`RecipientFingerprint`), encrypt-to-recipient without an identity
-  (`EncryptToRecipient`), and the 43-char attempt token
-  (`NewAttemptToken`).
+- `requests.go`: Request-link recipient handling, mirroring
+  `web/src/lib/crypto/requests.ts`: canonical `age1pq1…` recipient parsing
+  (`ParseRecipient`), SHA-256 recipient fingerprint (`RecipientFingerprint`),
+  encrypt-to-recipient without an identity (`EncryptToRecipient`), and 43-char
+  attempt tokens (`NewAttemptToken`).
 
-## The rule that matters
+## Cross-Client Parity Rules
 
-This package is a **second client of a wire format**, not a library the
-browser also uses. Its twins in `web/src/lib/crypto/` are `age.ts`,
-`access.ts`, and `fragment.ts`:
+This package is a second client of the wire format alongside
+`web/src/lib/crypto/` (`age.ts`, `access.ts`, `fragment.ts`):
 
-- age itself comes from `filippo.io/age`; Flick adds no cipher, KDF, or chunk
-  layout. Never hand-roll one here.
-- `WrapWorkFactor` (18) and `MaxWrapWorkFactor` (20) match the browser.
-- `KDFIterations` (600,000), the server-enforced minimum, and
-  `KDFMaxIterations` (6,000,000),
-  `KeyLengthBits`, `SaltBytes`, `AccessVerifierPurpose`, and the
-  `purpose\0passphrase` material
-- base64 for the wire, the uppercase identity string for the fragment
-
-Change one on either side and links created by one client stop opening in the
-other. So:
-
-- **Change both sides in the same commit, or neither.**
-- The vectors and interop files are a contract, not a snapshot. A failing one
-  means the format moved and every link already in flight is affected — do not
-  regenerate a fixture to make a test pass.
-- Adding a vector is fine. Editing one needs a reason in the PR body.
+- Use `filippo.io/age` directly; never hand-roll a cipher, KDF, or chunk layout.
+- Match browser parameters: `WrapWorkFactor` (18), `MaxWrapWorkFactor` (20),
+  `KDFIterations` (600,000, server-enforced minimum), `KDFMaxIterations`
+  (6,000,000), `KeyLengthBits`, `SaltBytes`, `AccessVerifierPurpose`, and
+  `purpose\0passphrase` input material.
+- Use base64 on the wire and uppercase identity strings in URL fragments.
+- Change both Go and TypeScript sides in the same commit, or change neither.
+- Treat vectors and interop files as wire contracts, not snapshots. Never
+  regenerate a fixture to make a failing test pass; editing an existing vector
+  requires an explicit rationale in the PR body.
 
 ## Boundaries
 
-- No HTTP, no file I/O, no flag parsing. Callers own those.
-- Never import `internal/secrets`, `internal/storage`, or `internal/db`. This is
-  client-side code and must not gain access the browser does not have.
-- KDF parameters arriving from the server are untrusted input: validate with
-  `ValidateKDF` before deriving. A lowered iteration count is a downgrade
-  attempt; a raised one past `KDFMaxIterations` would stall the opener.
-- A wrapped identity arrives from the server: `UnwrapIdentity` caps the scrypt
-  work factor and the unwrapped size. Keep both caps.
+- Keep HTTP, file I/O, and flag parsing out of this package; callers own them.
+- Never import `internal/secrets`, `internal/storage`, or `internal/db`.
+- Treat KDF parameters from the server as untrusted input and validate them
+  with `ValidateKDF` before deriving (prevents downgrade or stall attacks).
+- Keep both the scrypt work-factor cap and unwrapped size cap in
+  `UnwrapIdentity`.

@@ -7,73 +7,73 @@ tags: [agent-guide, go, postgres, db]
 
 # `internal/db/` Guide
 
-This package owns database connection setup, migrations, and low-level
-database helpers. Both stores run on PostgreSQL since the M15 cutover:
-`postgres.go:OpenPostgres` opens the pgx/v5/stdlib pool (`CGO_ENABLED=0`, no
-SQLite driver in the binary), `migrations.go:MigrateAPI` owns the `flick_api`
-schema, and `migrations_worker.go:MigrateWorker` owns the `flick_worker`
-schema. Each migration takes a session-level `pg_advisory_lock` on a pinned
-connection (`pg_advisory_lock($1)` + `pg_advisory_unlock` on the same
-`*sql.Conn`) so concurrent replica boots cannot race DDL; the two services use
-different lock keys (`migrations.go:apiMigrateLockKey`,
-`migrations_worker.go:workerMigrateLockKey`).
-`postgres.go:OpenPostgres` also registers a `timestamptz` codec with
-`ScanLocation: time.UTC` on every connection, because pgx v5 otherwise decodes
-`timestamptz` into the host's `time.Local` and stores emit scanned times in
-UTC JSON and headers (`postgres_test.go:TestOpenPostgresScansTimestamptzAsUTC`).
-`postgres.go:OpenPostgres` retries its first ping once a second for up to 30
-seconds (`postgresStartupWait`), because a Kubernetes NetworkPolicy controller
-admits a new pod to `Service/postgres` a few seconds after it starts
-(`deploy/base/postgres.yaml`); a wrong DSN still fails with the last error
-(`postgres_test.go:TestOpenPostgresWaitsForAPostgresThatIsNotReachableYet`,
-`TestOpenPostgresFailsOnceTheStartupWaitIsOver`).
+Owns PostgreSQL connection setup, migrations, and low-level database helpers
+for both `flick_api` and `flick_worker`.
 
-Directory structure:
+## Connection and Migrations
 
-- Keep connection setup, migration execution, and transaction helpers separate
-  by file.
-- If embedded migrations become large enough for a `migrations/` directory, add
-  a local `AGENTS.md` there before adding SQL files.
-- Do not add domain-specific repositories here unless the repository boundary is
+- **Driver and pool:** `postgres.go:OpenPostgres` opens a `pgx/v5/stdlib` pool
+  (`CGO_ENABLED=0`, no SQLite driver in the binary).
+- **UTC `timestamptz` scanning:** `postgres.go:OpenPostgres` registers a
+  `timestamptz` codec with `ScanLocation: time.UTC` on every connection so
+  scanned timestamps never inherit the host's `time.Local` before entering UTC
+  JSON and headers (`postgres_test.go:TestOpenPostgresScansTimestamptzAsUTC`).
+- **Startup retry:** `postgres.go:OpenPostgres` retries its initial ping once
+  per second for up to 30 seconds (`postgresStartupWait`) to tolerate
+  Kubernetes `NetworkPolicy` admission lag (`deploy/base/postgres.yaml`). A
+  wrong DSN still fails with the last error
+  (`TestOpenPostgresWaitsForAPostgresThatIsNotReachableYet`,
+  `TestOpenPostgresFailsOnceTheStartupWaitIsOver`).
+- **Advisory-locked migrations:** `migrations.go:MigrateAPI` owns `flick_api`
+  and `migrations_worker.go:MigrateWorker` owns `flick_worker`. Each acquires a
+  session-level `pg_advisory_lock($1)` and calls `pg_advisory_unlock` on the
+  same pinned `*sql.Conn` using distinct keys (`migrations.go:apiMigrateLockKey`,
+  `migrations_worker.go:workerMigrateLockKey`) so concurrent replica boots do
+  not race DDL.
+
+## Directory Structure
+
+- Keep connection setup, migration execution, and transaction helpers in
+  separate files.
+- If embedded migrations outgrow these files and move to `migrations/`, add a
+  local `AGENTS.md` there first.
+- Do not add domain-specific repositories here unless the boundary is
   explicitly documented.
 
-Rules:
+## Rules
 
-- Preserve API-owned (`flick_api`) and worker-owned (`flick_worker`) database
-  separation: each service connects with its own least-privilege role.
-- Every statement in `MigrateAPI` and `MigrateWorker` must stay idempotent:
-  both run on every service start, including simultaneous starts of multiple
-  replicas behind the advisory lock.
-- Write Postgres dialect SQL only: `$n` placeholders, native `timestamptz`
+- Preserve `flick_api` and `flick_worker` database separation; each service
+  connects with its own least-privilege role.
+- Keep every statement in `MigrateAPI` and `MigrateWorker` idempotent; both run
+  on every replica boot behind the advisory lock.
+- Use Postgres dialect SQL only: `$n` placeholders, native `timestamptz`
   comparisons, `bytea` payloads, and `FOR UPDATE SKIP LOCKED` for multi-replica
-  claims. No SQLite constructs (`?` binding, `datetime()`/`julianday()`,
+  claims. Never use SQLite syntax (`?`, `datetime()`, `julianday()`,
   `zeroblob`, `insert or ignore`, `LastInsertId`).
-- Do not store plaintext secret content, passphrases, derived keys, real
+- Never store plaintext secret content, passphrases, derived keys, real
   credentials, or production identifiers in migrations or fixtures.
 
-## Read-only domain aggregation
+## Read-Only Domain Aggregation
 
-`storage_usage.go:StorageObjectBytes` is the one deliberate exception to the
-"no domain repositories" rule: it aggregates `size_bytes` across the `secrets`
-and `requests` tables for each configured backend name passed in its `backends`
-argument (`internal/storage/registry.go:Registry.Names`, the
-`FLICK_STORAGE_BACKENDS` names; the result map has exactly those keys) for the
-per-backend placement ceilings enforced in `requests.Store.Reserve` and
-`secrets.Store.CreateLarge` (see docs/architecture/storage-model.md). It only
-reads; the secrets and requests stores remain the sole writers of their tables.
-`RowQueryer` accepts `*sql.DB` or `*sql.Tx` so `requests.Store.Reserve` can run
-the aggregate inside its open reservation transaction — the read and the
-reservation write commit or roll back together. Under `READ COMMITTED` each
-statement takes a fresh snapshot, so concurrent placements can still
-overshoot; the per-backend ceiling is a soft cap
-(docs/architecture/storage-model.md). `secrets.Store.CreateLarge` passes the
-`*sql.DB` and reads before its transaction.
+`storage_usage.go:StorageObjectBytes` is the sole exception to the no-domain-repository
+rule. It aggregates `size_bytes` across `secrets` and `requests` for each
+configured backend name in `backends`
+(`internal/storage/registry.go:Registry.Names`; the returned map has those
+exact keys) to enforce per-backend placement ceilings in
+`requests.Store.Reserve` and `secrets.Store.CreateLarge`
+(`docs/architecture/storage-model.md`).
 
-## Legacy-schema boundary
+`StorageObjectBytes` is read-only; the secrets and requests stores remain the
+sole writers of their tables. `RowQueryer` accepts `*sql.DB` or `*sql.Tx` so
+`requests.Store.Reserve` can read inside its reservation transaction while
+`secrets.Store.CreateLarge` passes `*sql.DB` before its transaction. Under
+`READ COMMITTED`, concurrent placements can still overshoot, so the per-backend
+ceiling is a soft cap.
 
-`MigrateAPI` deliberately contains no SQLite-era repair passes (AES-GCM/RSA
-table drops, CHECK-widening rebuilds, opened-secret backlog purges): a
-Postgres database reaches it either fresh or through the SQLite cutover
-runbook, which migrates a current-release database that already carries this
-schema. Do not add repair passes here; a genuinely new schema change gets a
-new idempotent step instead.
+## Legacy-Schema Boundary
+
+`MigrateAPI` intentionally omits SQLite-era repair passes (AES-GCM/RSA table
+drops, CHECK-widening rebuilds, opened-secret backlog purges). Databases arrive
+either fresh or via the SQLite cutover runbook already at the current schema.
+Do not add historical repair passes here; add new idempotent steps for new
+schema changes.

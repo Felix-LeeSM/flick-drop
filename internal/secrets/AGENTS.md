@@ -7,110 +7,104 @@ tags: [agent-guide, go, secrets]
 
 # `internal/secrets/` Guide
 
-This package owns the secret lifecycle domain: create (inline and large),
-fetch metadata, consume, expire, and cleanup decisions.
+Owns the secret lifecycle domain: creation (inline and large), metadata lookup,
+consumption, expiration, and cleanup decisions.
 
 ## Lifecycle
 
-A secret moves through these states:
+A secret moves through four states:
 
-- `active`: ciphertext present, openable until `expires_at`.
-- `pending_upload`: a large secret staged by `store.go:Store.CreateLarge`
-  awaiting `store.go:Store.Finalize`. The browser uploads the age file to the
-  object store via a presigned PUT whose signature pins Content-Length
-  (`internal/storage/presigned.go:Client.PresignPUT`), then calls `/finalize`,
-  which HEADs the object, checks its size equals
-  `store.go:CreateLargeInput.SizeBytes` (the exact age file length the client
-  announced at create), and flips the row to `active`
-  (`store.go:Store.activateSecretTx`).
-- reaped: hard-deleted by the expiration reaper (`reaper.go:Reaper`, described
-  in the `## Expiration reaper` section of `internal/secrets/AGENTS.md`).
-- opened: forgotten. `Store.OpenTx` (`store.go`) deletes the `secrets` row, its
-  inline payload (cascade), and its `secret_management` row in the open
-  transaction, so every later request for the ID gets the unknown-ID response
-  (`ErrNotFound`, `ErrManagementUnavailable`). A bucket body that may still be
-  streaming gets a `secret_open_grace` row holding only `object_key` and
-  `grace_until` (`openObjectGrace`, `age.go`); `reconciliation.go:protectObjectTx`
-  honors it and `management.go:purgeManagementTx` deletes it after the deadline.
+- `active`: Ciphertext is present and openable until `expires_at`.
+- `pending_upload`: Large secret staged by `store.go:Store.CreateLarge` while
+  awaiting `store.go:Store.Finalize`. The browser uploads to object storage via
+  a presigned PUT whose signature pins `Content-Length`
+  (`internal/storage/presigned.go:Client.PresignPUT`). `/finalize` HEADs the
+  object, checks that its size matches `store.go:CreateLargeInput.SizeBytes`,
+  and activates the row (`store.go:Store.activateSecretTx`).
+- **Reaped:** Hard-deleted by `reaper.go:Reaper` (see Expiration Reaper below).
+- **Opened:** Forgotten on read. `store.go:Store.OpenTx` deletes the `secrets`
+  row, its inline payload (cascade), and its `secret_management` row inside the
+  open transaction, so later requests receive `ErrNotFound` or
+  `ErrManagementUnavailable`. For streaming object-storage bodies, a
+  `secret_open_grace` row (`object_key`, `grace_until` via `age.go:openObjectGrace`)
+  protects the object until `reconciliation.go:protectObjectTx` clears it and
+  `management.go:purgeManagementTx` deletes it after the deadline.
 
-Small payloads (≤ inline threshold) write an inline `secret_payloads.ciphertext`
-bytea row (`store.go:Store.Create`, backend `store.go:StorageSQLite` =
-`sqlite_blob`); large payloads write an object-storage object
-(`store.go:Store.CreateLarge`, backend = the `FLICK_STORAGE_BACKENDS` name
-chosen by `internal/storage/registry.go:Registry.Choose`). Both paths share the same
-`secrets` row shape, differing only in `storage_backend`. Core types live in
-`store.go`: `KDFParams`, `CreateInput`, `CreateLargeInput`,
-`CreateLargeResult`, `Secret`, and `Metadata`.
+Small payloads (at or below the inline threshold) store inline `bytea` rows in
+`secret_payloads.ciphertext` (`store.go:Store.Create`, backend
+`store.go:StorageSQLite` = `sqlite_blob`). Large payloads use object storage
+(`store.go:Store.CreateLarge`, backend chosen from `FLICK_STORAGE_BACKENDS` by
+`internal/storage/registry.go:Registry.Choose`). Both share the `secrets` table
+and differ only in `storage_backend`. Core types (`KDFParams`, `CreateInput`,
+`CreateLargeInput`, `CreateLargeResult`, `Secret`, `Metadata`) live in
+`store.go`.
 
-## Expiration reaper
+## Expiration Reaper
 
-`reaper.go` owns expiry and orphan reclaim. `reaper.go:Reaper` runs on an
-interval (`reaper.go:RunReaper`) and, per batch, claims reclaimable rows
-atomically via `reaper.go:claimReclaimableSQL`: an `active` row past
-`expires_at` (active expiry) or a `pending_upload` row at the earlier of
-`expires_at` and `created_at + PendingTTL` (`store.go:Store.PendingTTL`;
-orphan reclaim — uploads that never called `/finalize`). The
-claim takes `FOR UPDATE SKIP LOCKED` row locks and sets `reclaim_enqueued_at` so
-concurrent API replicas claim disjoint batches and never double-claim; rows
-are ordered by a unified "reclaimable-since" timestamp so orphans are not starved
-by an active-expiry backlog. Reaped secrets are hard-deleted (ciphertext +
-metadata); for object-storage rows (any `storage_backend` other than
-`sqlite_blob`, i.e. a configured backend name) an outbox event
-is enqueued for object-storage cleanup (inline `sqlite_blob` rows need no object cleanup).
+`reaper.go:Reaper` runs on an interval (`reaper.go:RunReaper`) and claims
+reclaimable rows atomically per batch via `reaper.go:claimReclaimableSQL`:
 
-## Access attempts
+- `active` rows past `expires_at` (active expiry).
+- `pending_upload` rows past the earlier of `expires_at` and
+  `created_at + PendingTTL` (`store.go:Store.PendingTTL`; abandoned uploads
+  that never called `/finalize`).
+
+Claims use `FOR UPDATE SKIP LOCKED` and set `reclaim_enqueued_at` so concurrent
+API replicas process disjoint batches without double-claiming. Ordering by a
+unified reclaimable-since timestamp prevents active-expiry backlogs from
+starving abandoned uploads. Reaped secrets are hard-deleted (ciphertext and
+metadata); non-`sqlite_blob` rows enqueue an outbox event for object-storage
+deletion.
+
+## Access Attempts
 
 Invalid access-proof attempts increment a server-side counter without storing
-passphrases or decrypt keys. The increment and lockout run as one atomic
-`UPDATE ... RETURNING` (`store.go:recordFailedAccessTx`), so concurrent final
-attempts cannot double-record the lockout or its usage counter. When that
-update matches 0 rows, `recordFailedAccessTx` returns `ErrNotFound` if a
-concurrent open or revoke deleted the row and `ErrConsumed` if a concurrent
-final attempt locked it. After
-`store.go:maxFailedAccessAttempts` (5)
-the secret is marked consumed and its payload removed.
+passphrases or keys. `store.go:recordFailedAccessTx` runs the increment and
+lockout in a single atomic `UPDATE ... RETURNING`, preventing concurrent final
+attempts from double-recording the lockout or usage counter.
 
-Directory structure:
+When that update matches 0 rows, `recordFailedAccessTx` returns `ErrNotFound`
+if a concurrent open or revoke deleted the row, or `ErrConsumed` if a
+concurrent final attempt locked it. After `store.go:maxFailedAccessAttempts`
+(5), the secret is marked consumed and its payload is removed.
 
-- Keep lifecycle flows readable and close together.
-- `store.go` owns create/open/consume/large-secret SQL and types; `reaper.go`
-  owns expiry and orphan reclaim; `errors.go` owns sentinel errors.
-- `management.go` issues independent random capabilities, stores SHA-256 hashes,
-  reads authenticated outcomes without loading payloads, and purges managed
-  metadata at the original expiry. `reaper.go:ClaimOnce` calls the bounded purge
-  even for consumed (locked) managed secrets; legacy locked-row retention is
-  unchanged. Opened secrets keep no outcome: the management record is deleted
-  at open, and `opened` is never written.
-- `management.go:Revoke` authenticates and commits cancellation with payload
-  deletion and the required object-delete outbox record. A failed COMMIT aborts
-  the server-side transaction and database/sql returns the connection to the
-  pool, so no manual rollback runs. When a concurrent open, lockout, or revoke
-  commits mid-transaction (the storage read finds no row or the conditional
-  delete matches 0 rows), `Revoke` re-reads the outcome through
-  `management.go:Store.management` and answers as if that winner committed
-  first: opened → `management.go:ErrManagementUnavailable` (the unknown-ID
-  404), locked → `management.go:ErrNotCancellable`, cancelled → the idempotent
-  cancelled status (`contracts/sender-management-v1.md`).
-- `reconciliation.go:Reaper.ReconcileOnce` scans only `managed/secrets/`
-  (`management.go:managedObjectPrefix`) on each configured backend, keeping a
-  cursor per backend, protects live rows, and commits the generation-fenced cursor with per-key pending jobs.
-  `Store.AcknowledgeObjectCleanup` clears only the matching key/job-ID claim.
-- Do not create generic utility folders.
+## Directory Structure
 
-Rules:
+- `store.go`: Create, open, consume, and large-secret SQL and types.
+- `reaper.go`: Expiry and orphan reclaim.
+- `errors.go`: Sentinel errors.
+- `management.go`: Independent random capabilities (stored as SHA-256 hashes),
+  authenticated status reads without loading payloads, and bounded metadata
+  purges at the original expiry. `reaper.go:ClaimOnce` runs the bounded purge
+  even for locked managed secrets (legacy locked-row retention is unchanged).
+  Opened secrets keep no outcome; the management row is deleted at open and
+  `opened` is never written.
+- `management.go:Revoke`: Authenticates and commits cancellation with payload
+  deletion and the object-delete outbox record. A failed `COMMIT` aborts
+  server-side and `database/sql` returns the connection to the pool. If a
+  concurrent open, lockout, or revoke commits first (no row or 0 deleted rows),
+  `Revoke` re-reads via `management.go:Store.management` and responds as if the
+  winner committed first: opened returns `management.go:ErrManagementUnavailable`
+  (404), locked returns `management.go:ErrNotCancellable`, and cancelled
+  returns idempotent cancelled status (`contracts/sender-management-v1.md`).
+- `reconciliation.go:Reaper.ReconcileOnce`: Scans only `managed/secrets/`
+  (`management.go:managedObjectPrefix`) per configured backend with a
+  per-backend cursor, protects live rows, and commits the generation-fenced
+  cursor with per-key pending jobs. `Store.AcknowledgeObjectCleanup` clears
+  only the matching key/job-ID claim.
+- Do not add generic utility folders.
 
-- The domain must assume the server never knows plaintext, passphrases, or
-  derived keys.
+## Rules
+
+- Assume the server never knows plaintext, passphrases, or derived keys.
 - Share links expose only secret IDs.
-- `Finalize` must guard the pending→active flip against the reaper race: the
-  flip requires `reclaim_enqueued_at is null`, and 0 affected rows means the
-  row was reaped or claimed for reclaim, or another replica already finalized
-  it, so `store.go:Store.activateSecretTx` re-reads the row and treats
-  already-active as idempotent success (no byte recount) and a missing row as
+- `Finalize` must guard the pending-to-active flip against reaper races:
+  require `reclaim_enqueued_at is null`. If 0 rows update,
+  `store.go:Store.activateSecretTx` re-reads the row and treats already-active
+  as idempotent success (no byte recount) and missing rows as
   `errors.go:ErrNotFound`. Neither `OpenTx` nor `Finalize` holds a row lock
-  (`FOR UPDATE`) while its object `Open`/`Head` runs.
+  (`FOR UPDATE`) while object `Open`/`Head` runs.
 - Deletion semantics must match the documented residual-risk model.
-- Storage, events, and database details should enter through explicit
-  dependencies (`store.go:Store` holds `*sql.DB`, a `*storage.Registry`, and an
-  `outboxEnqueuer`; `reaper.go:NewReaper` takes an `outboxEnqueuer`, declared
-  in `reaper.go`), not hidden globals.
+- Inject storage, event, and DB dependencies explicitly (`store.go:Store` holds
+  `*sql.DB`, `*storage.Registry`, and `outboxEnqueuer`; `reaper.go:NewReaper`
+  takes `outboxEnqueuer` declared in `reaper.go`). Never use hidden globals.
