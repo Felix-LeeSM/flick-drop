@@ -59,7 +59,10 @@ makes. Process and release rules for the CLI stay in `cmd/flick/AGENTS.md`.
   with one trailing newline (`internal/flickcli/credential.go:RevealText`).
 - Text piped into `flick send`, `flick send -live`, and `flick submit` is
   sent byte-exact, trailing newlines included (`cmd/flick/main.go:readText`),
-  so a `-reveal` round trip returns the same bytes. Empty or whitespace-only
+  so a `-reveal` round trip returns the same bytes. Piped text over the
+  deployment's `PayloadInlineMaxBytes` on `flick send` is refused with an
+  error naming `-file -` (and `-name`), never switched to a file on its own,
+  so the recipient gets what the sender meant to send. Empty or whitespace-only
   stdin is refused, matching the emptiness check in
   `web/src/lib/components/CreateSecretPage.svelte` (`plaintext.trim()`).
 - `-file -` on `flick send`, `flick send -live`, and `flick submit` reads the

@@ -806,7 +806,8 @@ func readText(args []string, limit int64) (string, error) {
 		return "", err
 	}
 	if limit > 0 && int64(len(piped)) > limit {
-		return "", fmt.Errorf("text is too large (%d bytes; inline limit is %d bytes): send as a file with -file instead", len(piped), limit)
+		// Refused, not switched to a file: the recipient should get what the sender meant to send.
+		return "", fmt.Errorf("piped text is over the %d-byte text limit; pipe it again with -file - (and -name to name the file) to send it as a file", limit)
 	}
 	text := string(piped)
 	// Byte-exact like the receive side; blank input is refused like the web's emptiness check.
