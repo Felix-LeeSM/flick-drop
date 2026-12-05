@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/Felix-LeeSM/flick-drop/internal/clientcrypto"
 	"github.com/Felix-LeeSM/flick-drop/internal/flickcli"
 )
 
@@ -52,6 +53,10 @@ Point every command at your server once, or per command with -server:
   export FLICK_SERVER=flick.example
 A bare host means https://. Plain http:// works only for localhost, the same
 hosts where the web app runs.
+
+-generate-passphrase protects the secret with a generated 80-bit passphrase
+and prints it on stderr, apart from the link on stdout:
+  flick send -generate-passphrase "db password"
 
 Run "flick send" with nothing to send and it asks for the secret, its lifetime,
 and whether to protect it with a passphrase, one at a time.
@@ -159,6 +164,8 @@ func runSend(ctx context.Context, args []string) error {
 		`Send this credential JSON file instead of text (FLCR1 prefix optional; "-" reads stdin)`)
 	askPassphrase := flags.Bool("passphrase", false,
 		"Protect the secret with a passphrase the recipient must type (otherwise the key travels in the link)")
+	generatePassphrase := flags.Bool("generate-passphrase", false,
+		`Protect the secret with a generated 80-bit passphrase, printed on stderr (in the -json object as "passphrase")`)
 	ttl := flags.Duration("ttl", flickcli.DefaultTTL,
 		fmt.Sprintf("Lifetime before the secret expires (%s to %s)", flickcli.MinTTL, flickcli.MaxTTL))
 	serverFlag := addServerFlag(flags, serverUsage)
@@ -183,7 +190,7 @@ func runSend(ctx context.Context, args []string) error {
 
 	if *live {
 		// A live transfer is never stored, so nothing a stored link needs applies to it.
-		for _, name := range []string{"ttl", "passphrase", "share-url"} {
+		for _, name := range []string{"ttl", "passphrase", "generate-passphrase", "share-url"} {
 			if flagGiven(flags, name) {
 				return fmt.Errorf("-%s applies to a stored link, not to -live: a live transfer is never stored", name)
 			}
@@ -200,12 +207,19 @@ func runSend(ctx context.Context, args []string) error {
 	if flagGiven(flags, "confirm") {
 		return errors.New("-confirm applies only to -live")
 	}
+	if _, fromEnv := os.LookupEnv("FLICK_PASSPHRASE"); *generatePassphrase && fromEnv {
+		return errors.New("-generate-passphrase and FLICK_PASSPHRASE both set the passphrase; use one")
+	}
 
 	if err := checkShareURL(*shareURL); err != nil {
 		return err
 	}
 	opts := flickcli.SendOptions{TTL: *ttl, ShareOrigin: *shareURL}
-	wantPassphrase := *askPassphrase
+	wantPassphrase := *askPassphrase || *generatePassphrase
+	newPassphrase := readNewPassphrase
+	if *generatePassphrase {
+		newPassphrase = clientcrypto.GeneratePassphrase
+	}
 
 	client := newClient(server)
 
@@ -252,7 +266,7 @@ func runSend(ctx context.Context, args []string) error {
 	default:
 		if wantPassphrase {
 			// Before Config, so a missing terminal fails before any request.
-			if opts.Passphrase, err = readNewPassphrase(); err != nil {
+			if opts.Passphrase, err = newPassphrase(); err != nil {
 				return err
 			}
 		}
@@ -266,7 +280,7 @@ func runSend(ctx context.Context, args []string) error {
 	}
 
 	if wantPassphrase && opts.Passphrase == "" {
-		passphrase, err := readNewPassphrase()
+		passphrase, err := newPassphrase()
 		if err != nil {
 			return err
 		}
@@ -279,12 +293,16 @@ func runSend(ctx context.Context, args []string) error {
 	}
 
 	if *asJSON {
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+		object := map[string]any{
 			"id":         result.ID,
 			"link":       result.Link,
 			"expires_at": result.ExpiresAt,
 			"model":      result.Model,
-		})
+		}
+		if *generatePassphrase {
+			object["passphrase"] = opts.Passphrase
+		}
+		return json.NewEncoder(os.Stdout).Encode(object)
 	}
 	if err := printLine(result.Link); err != nil {
 		return fmt.Errorf("the secret was created and expires at %s, but its link could not be written to stdout: %w",
@@ -294,6 +312,10 @@ func runSend(ctx context.Context, args []string) error {
 		fmt.Fprintf(os.Stderr, "Expires %s. Opens once, then it is gone.\n", t.Format(time.RFC3339))
 	} else {
 		fmt.Fprintf(os.Stderr, "Expires %s. Opens once, then it is gone.\n", result.ExpiresAt)
+	}
+	if *generatePassphrase {
+		// stderr, so the link on stdout and the passphrase never travel down the same pipe.
+		fmt.Fprintf(os.Stderr, "Passphrase: %s\n", opts.Passphrase)
 	}
 	if result.Model == "passphrase" {
 		fmt.Fprintln(os.Stderr, "The recipient needs the passphrase. Send it through a different channel than the link.")

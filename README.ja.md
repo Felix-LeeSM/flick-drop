@@ -76,6 +76,7 @@ printf '%s' "$TOKEN" | flick send   # パイプのテキストはバイト単位
 
 # パスワード保護やファイル送信
 flick send -passphrase -ttl 24h "the database password"
+flick send -generate-passphrase "the database password"   # 80ビットのパスワードを生成してstderrに表示します
 flick send -file ./credentials.json -ttl 30m
 
 # 構造化クレデンシャル（ウェブのログイン・カード・本人確認・カスタムフォーム）をJSONで
