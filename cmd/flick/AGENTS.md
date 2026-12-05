@@ -55,8 +55,9 @@ telemetry.
 - `cmd/flick/main.go:normalizeServer` prepends `https://` when no scheme is
   given (`flick.example`, `flick.example:8443`); plain `http://` must be
   explicit.
-- `internal/flickcli/link.go:RequireSecureTransport` rejects `http://` for any
-  non-loopback host (`localhost`, `*.localhost`, loopback IPs). It guards
+- `internal/flickcli/link.go:RequireSecureTransport` rejects `http://` to any
+  host other than `localhost`, `*.localhost`, or a loopback IP, the hosts a
+  browser treats as a secure context. It guards
   `-server`, `FLICK_SERVER`, `-share-url` (`cmd/flick/main.go:checkShareURL`),
   parsed links (`internal/flickcli/link.go:parseLinkURL`), and redirects
   (`internal/flickcli/client.go:refuseInsecureRedirect`).
