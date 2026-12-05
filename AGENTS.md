@@ -71,6 +71,8 @@ by the commands in `cmd/`.
   `docs/architecture/live-relay.md`.
 - Logging, Prometheus metrics, or OpenTelemetry tracing change:
   `docs/architecture/telemetry.md`.
+- `flick` CLI input, passphrase, stdin, or opened-payload output change:
+  `docs/architecture/cli-input.md`.
 - CI, test, smoke, or GitHub Actions change:
   `docs/architecture/ci-testing.md`.
 - Agent workflow, OKF format, or planning artifact change:
