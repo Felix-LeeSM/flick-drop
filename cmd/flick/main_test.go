@@ -29,6 +29,8 @@ import (
 func TestMain(m *testing.M) {
 	os.Setenv("FLICK_SERVER", "http://127.0.0.1:1")
 	os.Unsetenv("FLICK_URL")
+	// A test must never prompt on the terminal of the developer running it.
+	openTerminal = func() (*os.File, error) { return nil, errors.New("no terminal in tests") }
 	os.Exit(m.Run())
 }
 
@@ -388,6 +390,51 @@ func TestPassphraseReadersRejectAnEmptyEnvironmentValue(t *testing.T) {
 	}
 	if _, err := readExistingPassphrase(); err == nil {
 		t.Error("readExistingPassphrase accepted an empty FLICK_PASSPHRASE")
+	}
+}
+
+func TestPromptHiddenAsksTheTerminalWhenStdinIsAPipe(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	original := openTerminal
+	t.Cleanup(func() { openTerminal = original })
+	asked := false
+	openTerminal = func() (*os.File, error) {
+		asked = true
+		return nil, errors.New("no controlling terminal")
+	}
+
+	withStdin(t, "piped payload", func() {
+		_, err := promptHidden("Passphrase: ")
+		if !asked {
+			t.Error("promptHidden did not look for the terminal when stdin was a pipe")
+		}
+		if err == nil || !strings.Contains(err.Error(), "FLICK_PASSPHRASE") {
+			t.Errorf("err = %v, want one naming FLICK_PASSPHRASE", err)
+		}
+	})
+}
+
+func TestPromptHiddenRefusesATerminalPathThatIsNotATerminal(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	original := openTerminal
+	t.Cleanup(func() { openTerminal = original })
+	var opened *os.File
+	openTerminal = func() (*os.File, error) {
+		f, err := os.Open(filepath.Join(t.TempDir(), "."))
+		opened = f
+		return f, err
+	}
+
+	withStdin(t, "piped payload", func() {
+		if _, err := promptHidden("Passphrase: "); err == nil || !strings.Contains(err.Error(), "FLICK_PASSPHRASE") {
+			t.Errorf("err = %v, want one naming FLICK_PASSPHRASE", err)
+		}
+	})
+	if opened == nil {
+		t.Fatal("promptHidden did not open the terminal path when stdin was a pipe")
+	}
+	if err := opened.Close(); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("closing the non-terminal handle again: err = %v, want os.ErrClosed (promptHidden must close it)", err)
 	}
 }
 

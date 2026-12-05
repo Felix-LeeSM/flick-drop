@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -93,6 +94,7 @@ Environment:
   FLICK_SERVER        Default server URL (overridden by -server)
   FLICK_URL           Older name of FLICK_SERVER, read when FLICK_SERVER is unset
   FLICK_PASSPHRASE    Passphrase for non-interactive use, instead of a prompt
+                      (with stdin piped, the prompt reads from the terminal)
 
 Older names that still work: "flick live" is "flick send -live", "flick join"
 is "flick open <code>", and -url is -server.
@@ -913,17 +915,34 @@ func readExistingPassphrase() (string, error) {
 	return promptHidden("Passphrase: ")
 }
 
-func promptHidden(label string) (string, error) {
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		return "", errors.New(
-			"a passphrase is needed but stdin is not a terminal; set FLICK_PASSPHRASE instead",
-		)
+// Like age and gpg: when stdin carries the payload, the passphrase comes from the controlling terminal.
+var openTerminal = func() (*os.File, error) {
+	name := "/dev/tty"
+	if runtime.GOOS == "windows" {
+		name = "CONIN$"
 	}
-	// stderr, so `flick open ... > secret.txt` writes only the payload.
-	fmt.Fprint(os.Stderr, label)
-	typed, err := term.ReadPassword(fd)
-	fmt.Fprintln(os.Stderr)
+	return os.OpenFile(name, os.O_RDWR, 0)
+}
+
+func promptHidden(label string) (string, error) {
+	in, out := os.Stdin, io.Writer(os.Stderr)
+	if !term.IsTerminal(int(in.Fd())) {
+		tty, err := openTerminal()
+		if err != nil || !term.IsTerminal(int(tty.Fd())) {
+			if tty != nil {
+				tty.Close()
+			}
+			return "", errors.New(
+				"a passphrase is needed but there is no terminal to type it on; set FLICK_PASSPHRASE instead",
+			)
+		}
+		defer tty.Close()
+		in, out = tty, tty
+	}
+	// Never stdout, so `flick open ... > secret.txt` writes only the payload.
+	fmt.Fprint(out, label)
+	typed, err := term.ReadPassword(int(in.Fd()))
+	fmt.Fprintln(out)
 	if errors.Is(err, io.EOF) {
 		// ReadPassword reports Ctrl-D as a read error; treat it as a cancel like every other prompt.
 		return "", errCancelled

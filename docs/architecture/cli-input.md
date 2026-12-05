@@ -13,7 +13,13 @@ makes. Process and release rules for the CLI stay in `cmd/flick/AGENTS.md`.
 
 - **A passphrase is never a flag value.** Command arguments are visible to every
   process through `ps` and land in shell history. Read it from the terminal
-  without echo, or from `FLICK_PASSPHRASE` for scripted use.
+  without echo, or from `FLICK_PASSPHRASE` for scripted use. When stdin is a
+  pipe, `cmd/flick/main.go:promptHidden` prompts on the controlling terminal
+  (`/dev/tty`, `CONIN$` on Windows, opened by
+  `cmd/flick/main.go:openTerminal`), so `cat .env | flick send -passphrase`
+  works; with no terminal at all it fails naming `FLICK_PASSPHRASE`.
+  `TestMain` in `cmd/flick/main_test.go` replaces `openTerminal` so no test
+  opens the real terminal of the developer running it.
 - **Decrypted values never reach stdout by default.** `flick open` (share
   links and live codes) and `flick receive` save the payload to a reserved 0600 file
   (`internal/flickcli/open.go:reserveAutoDestination`) and print only its
