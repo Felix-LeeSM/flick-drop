@@ -29,6 +29,8 @@ import (
 func TestMain(m *testing.M) {
 	os.Setenv("FLICK_SERVER", "http://127.0.0.1:1")
 	os.Unsetenv("FLICK_URL")
+	// A test must never prompt on the terminal of the developer running it.
+	openTerminal = func() (*os.File, *os.File, error) { return nil, nil, errors.New("no terminal in tests") }
 	os.Exit(m.Run())
 }
 
@@ -348,6 +350,28 @@ func TestSendRefusesAnUnreadableFileBeforeAnyRequest(t *testing.T) {
 	}
 }
 
+func TestSendWithoutATerminalForThePassphraseMakesNoRequest(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unexpected", http.StatusTeapot)
+	}))
+	defer server.Close()
+	t.Setenv("FLICK_PASSPHRASE", "restored after the test")
+	os.Unsetenv("FLICK_PASSPHRASE")
+
+	withStdin(t, "piped payload", func() {
+		err := runSend(context.Background(), []string{"-server", server.URL, "-passphrase"})
+		if err == nil || !strings.Contains(err.Error(), "FLICK_PASSPHRASE") {
+			t.Errorf("runSend = %v, want an error naming FLICK_PASSPHRASE", err)
+		}
+	})
+	if got := requests.Load(); got != 0 {
+		t.Errorf("server saw %d requests, want 0 before the passphrase is resolved", got)
+	}
+}
+
 func TestFileNameOfKeepsOnlyTheBaseName(t *testing.T) {
 	withTimeout(t, 30*time.Second)
 	for input, want := range map[string]string{
@@ -388,6 +412,51 @@ func TestPassphraseReadersRejectAnEmptyEnvironmentValue(t *testing.T) {
 	}
 	if _, err := readExistingPassphrase(); err == nil {
 		t.Error("readExistingPassphrase accepted an empty FLICK_PASSPHRASE")
+	}
+}
+
+func TestPromptHiddenAsksTheTerminalWhenStdinIsAPipe(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	original := openTerminal
+	t.Cleanup(func() { openTerminal = original })
+	asked := false
+	openTerminal = func() (*os.File, *os.File, error) {
+		asked = true
+		return nil, nil, errors.New("no controlling terminal")
+	}
+
+	withStdin(t, "piped payload", func() {
+		_, err := promptHidden("Passphrase: ")
+		if !asked {
+			t.Error("promptHidden did not look for the terminal when stdin was a pipe")
+		}
+		if err == nil || !strings.Contains(err.Error(), "FLICK_PASSPHRASE") {
+			t.Errorf("err = %v, want one naming FLICK_PASSPHRASE", err)
+		}
+	})
+}
+
+func TestPromptHiddenRefusesATerminalPathThatIsNotATerminal(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	original := openTerminal
+	t.Cleanup(func() { openTerminal = original })
+	var opened *os.File
+	openTerminal = func() (*os.File, *os.File, error) {
+		f, err := os.Open(filepath.Join(t.TempDir(), "."))
+		opened = f
+		return f, f, err
+	}
+
+	withStdin(t, "piped payload", func() {
+		if _, err := promptHidden("Passphrase: "); err == nil || !strings.Contains(err.Error(), "FLICK_PASSPHRASE") {
+			t.Errorf("err = %v, want one naming FLICK_PASSPHRASE", err)
+		}
+	})
+	if opened == nil {
+		t.Fatal("promptHidden did not open the terminal path when stdin was a pipe")
+	}
+	if err := opened.Close(); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("closing the non-terminal handle again: err = %v, want os.ErrClosed (promptHidden must close it)", err)
 	}
 }
 
