@@ -153,10 +153,9 @@ Limits:
   `.gitignore`; keep prototype cassettes out of the repository. Commit only
   test cassettes recorded with synthetic content against a local database you
   delete afterwards.
-- Every recorded response replays, failures included (404, 410, 413, 429,
-  503 from the API). A failure that never produces a response — a dropped
-  connection or a timeout — cannot be recorded; browser tests use
-  Playwright `route.abort()` for those.
+- Every recorded response replays, including API errors (404, 410, 413, 429,
+  503). Failures with no response (dropped connections or timeouts) cannot be
+  recorded; browser tests simulate them with Playwright `route.abort()`.
 - Live relay timing replays only in recorded order: a long-poll
   (`/api/pipe/wait`, `/api/pipe/status`, `/api/pipe/receive`) answers once
   every `/api/pipe/*` request recorded before it has replayed, or after 30
@@ -169,10 +168,10 @@ so the browser's object storage `PUT` also goes through the mock, reaches the
 real bucket, and replays later without MinIO. `routeCassette` answers those
 `/__storage/` requests too.
 
-Live transfer (`/api/pipe/*`): the receiving browser makes a new age key on
-every attempt, so recorded ciphertext cannot be opened on replay. While
-recording, write the synthetic plaintext you sent into the cassette's `pipe`
-field — `{"text": "…"}`, plus `"filename"` when you sent a file. On replay the
+Live transfer (`/api/pipe/*`): the receiving browser generates a fresh age key
+on every attempt, so recorded ciphertext cannot be opened on replay. While
+recording, set the cassette's `pipe` field to `{"text": "…"}` (plus `"filename"`
+when you sent a file). On replay the
 mock takes the new recipient from the `/api/pipe/join` request and encrypts
 that plaintext (and filename) to it for `/api/pipe/receive`. The sending side
 replays as recorded.
@@ -251,9 +250,9 @@ Run the API service:
 go run ./cmd/flick-api
 ```
 
-The service listens on `FLICK_API_ADDR` and connects to
-`FLICK_DATABASE_URL` (the `flick_api` PostgreSQL database — `scripts/dev/up.sh`
-starts the compose Postgres and exports both DSNs). Local overrides live in
+The service listens on `FLICK_API_ADDR` and connects to `FLICK_DATABASE_URL`
+(the `flick_api` PostgreSQL database; `scripts/dev/up.sh` starts Compose
+PostgreSQL and exports both DSNs). Local overrides live in
 `.env.local`.
 
 Check the process:

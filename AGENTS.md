@@ -12,153 +12,153 @@ will change.
 
 ## Project Shape
 
-Flick is a small self-hosted service with four runtime parts:
+Flick is a self-hosted service with four runtime components:
 
 - `flick-web`: SvelteKit UI.
 - `flick-api`: HTTP API and owner of the `flick_api` PostgreSQL database
   (`FLICK_DATABASE_URL`).
 - `flick-worker`: NATS JetStream consumer and owner of the `flick_worker`
   PostgreSQL database (`FLICK_WORKER_DATABASE_URL`).
-- `nats`: broker for async job delivery.
+- `nats`: Broker for async job delivery.
 
-Go packages under `internal/` are not services. They are library boundaries used
-by the commands in `cmd/`.
+Go packages under `internal/` are library boundaries used by commands in `cmd/`,
+not standalone services.
 
 ## Directory Structure Principles
 
-- Directories are split by ownership and reason to change, not by broad
-  technical labels.
-- Runtime service entrypoints live in `cmd/flick-api`,
-  `cmd/flick-worker`, and `web`. Do not introduce a top-level `services/`
-  tree unless the architecture changes explicitly.
-- Shared Go implementation belongs under named `internal/*` packages. Avoid
-  vague `common/`, `utils/`, `shared/`, or `lib/` directories.
-- Public contracts belong in `contracts/`. Do not hide service-to-service
-  payload shape inside implementation-only packages.
-- Component-local tests live beside the component. Cross-process integration and
-  browser e2e tests live in `tests/`.
-- A new persistent directory should either have a clear owner from this guide or
-  add a local `AGENTS.md` explaining its boundary.
+- Split directories by ownership and reason to change, not by broad technical
+  labels.
+- Keep runtime service entrypoints in `cmd/flick-api`, `cmd/flick-worker`, and
+  `web`. Do not introduce a top-level `services/` tree unless the architecture
+  changes explicitly.
+- Place shared Go code in named `internal/*` packages. Avoid vague `common/`,
+  `utils/`, `shared/`, or `lib/` directories.
+- Place public contracts in `contracts/`. Do not hide service-to-service payload
+  shapes inside implementation-only packages.
+- Keep component-local tests beside the component; put cross-process integration
+  and browser e2e tests in `tests/`.
+- Give any new persistent directory a clear owner from this guide or a local
+  `AGENTS.md` explaining its boundary.
 
 ## Product Principles
 
 - Flick is an ephemeral delivery service, not a password manager or long-term
   vault.
-- The core workflow is create, share, open once, cleanup.
-- Prefer a smaller product surface that preserves one-time and short-lived
-  behavior over broad sharing or collaboration features.
-- Public-facing docs and code should read like a production-facing open-source
-  self-hosted product.
+- Core workflow: create, share, open once, cleanup.
+- Prefer a small product surface that preserves one-time, short-lived behavior
+  over broad sharing or collaboration features.
+- Write public-facing docs and code as a production open-source self-hosted
+  product.
 
 ## Required Reading
 
-- Storage or data lifecycle change: `docs/architecture/storage-model.md`.
-- Security, encryption, token, log, or sensitive data boundary change:
+- Storage or data lifecycle: `docs/architecture/storage-model.md`.
+- Security, encryption, tokens, logs, or sensitive data boundaries:
   `docs/architecture/security-model.md`.
-- Database schema or migration change:
-  `docs/architecture/database-schema.md`.
-- NATS message, outbox, worker retry, or event contract change:
+- Database schema or migrations: `docs/architecture/database-schema.md`.
+- NATS messages, outbox, worker retries, or events:
   `docs/architecture/event-contract.md`.
-- Kubernetes, image, resource budget, or OCI deployment change:
+- Kubernetes, images, resource budgets, or OCI deployment:
   `docs/architecture/deployment-target.md`.
 - Frontend adapter, Go router, database driver, object storage SDK, container
-  base, or ID format change: `docs/architecture/implementation-choices.md`.
-- Service, broker, or internal communication change:
+  base, or ID format: `docs/architecture/implementation-choices.md`.
+- Services, broker, or internal communication:
   `docs/architecture/service-topology.md`.
-- Env var, secret, deploy config, or local setup change:
+- Env vars, secrets, deploy config, or local setup:
   `docs/architecture/env-contract.md`.
-- Live transfer (`/api/pipe/*`) or Valkey rendezvous change:
+- Live transfer (`/api/pipe/*`) or Valkey rendezvous:
   `docs/architecture/live-relay.md`.
-- Logging, Prometheus metrics, or OpenTelemetry tracing change:
+- Logging, Prometheus metrics, or OpenTelemetry tracing:
   `docs/architecture/telemetry.md`.
-- `flick` CLI input, passphrase, stdin, or opened-payload output change:
+- `flick` CLI input, passphrase, stdin, or opened-payload output:
   `docs/architecture/cli-input.md`.
-- CI, test, smoke, or GitHub Actions change:
-  `docs/architecture/ci-testing.md`.
-- Agent workflow, OKF format, or planning artifact change:
-  `docs/architecture/agent-workflow.md` (browse all governed docs from the repository-root `index.md`; its `docs/index.md` entry lists `docs/architecture/index.md` and `docs/runbook/index.md`).
-- Scope or milestone change: `docs/ROADMAP.md`.
+- CI, tests, smokes, or GitHub Actions: `docs/architecture/ci-testing.md`.
+- Agent workflow, OKF format, or planning notes:
+  `docs/architecture/agent-workflow.md` (browse governed docs from root
+  `index.md` via `docs/index.md`, `docs/architecture/index.md`, and
+  `docs/runbook/index.md`).
+- Scope or milestones: `docs/ROADMAP.md`.
 
-If `docs/work/active/*.md` exists and matches the current task, read it before
-editing. Create an active work note only for work that needs a side-channel
-contract, open decision log, or multi-step verification record.
+If a matching file exists in `docs/work/active/*.md`, read it before editing.
+Create an active work note only when work needs a side-channel contract, open
+decision log, or multi-step verification record.
 
 ## Hard Rules
 
 - Never log plaintext secret content, passphrases, or derived keys.
 - Never send passphrases or derived keys to the API, worker, NATS, OCI, logs, or
   metrics.
-- NATS messages contain IDs and small metadata only, never ciphertext bodies.
-- Real OCI credentials, kubeconfig, admin tokens, production domains, database
-  files, PVC dumps, and backup archives stay out of the repository. The one
-  named exception is the public demo instance in `README.md`, `README.ko.md`,
-  and `README.ja.md`, which is deliberately advertised.
+- Keep NATS messages to IDs and small metadata only, never ciphertext bodies.
+- Keep real OCI credentials, kubeconfig, admin tokens, production domains,
+  database files, PVC dumps, and backup archives out of the repository. The sole
+  named exception is the public demo URL in `README.md`, `README.ko.md`, and
+  `README.ja.md`.
 - Keep public manifests generic. Real production overlays belong outside this
   public repository until a private ops repository exists.
 
 ## Development Principles
 
-- Required quality gates live in CI and `scripts/ci/all.sh`, not in mandatory
-  local git hooks.
-- Keep source comments minimal. Write a comment only for what the code cannot
-  show (a security invariant, the reason for a bound, an external-system
-  workaround, an ordering requirement, a cross-file twin) and keep it to one
-  line. Skip godoc or JSDoc that restates a name,
-  step narration, section dividers, and history notes.
-- Keep early implementation explicit and readable. Add shared abstractions only
-  when they reduce real duplication or stabilize a real contract.
-- Update docs, contracts, and env examples with behavior changes. Do not let
-  implementation drift away from the documented service boundaries.
-- Every `AGENTS.md` statement must be explicit and self-contained. Name the
-  exact file, symbol, env var, command, or value with its path (e.g.
+- Required quality gates live in CI and `scripts/ci/all.sh`, not mandatory local
+  git hooks.
+- Keep source comments minimal and one line long. Comment only what code cannot
+  express (security invariant, reason for a bound, external-system workaround,
+  ordering requirement, or cross-file twin). Skip godoc/JSDoc that restates a
+  name, step narration, section dividers, and history notes.
+- Keep early implementation explicit and readable; add abstractions only when
+  they remove real duplication or stabilize a contract.
+- Update docs, contracts, and env examples alongside behavior changes. Do not
+  let implementation drift away from the documented service boundaries.
+- Make every `AGENTS.md` statement explicit and self-contained. Name the exact file, symbol,
+  env var, command, or value with its path (e.g.
   `internal/config/config.go:Load`, `FLICK_TRUSTED_PROXIES`,
-  `web/src/lib/crypto/access.ts:KDF_ITERATIONS`).
-  No implied context, no "as mentioned above" or "the above", no bare pronouns
-  ("this", "it", "that" referring to another section), and no asserted facts
-  without a code or doc reference. A reader landing in any directory must
-  understand a statement without reading another file.
-- Every interactive element exposes an accessible name. Icon-only buttons and
-  links (content is only an icon, e.g. a `<...Icon>` child) carry `aria-label`
-  — see `web/src/lib/components/ThemeToggle.svelte`,
-  `web/src/lib/components/UrlField.svelte`. Text inputs, selects, and textareas
-  use a `<Label for="…">` association or an `aria-label` — see
-  `<Label for="secret-text">` in
-  `web/src/lib/components/CreateSecretPage.svelte`. An element that already
-  shows visible text has its name from that text; do not add a redundant
-  `aria-label` that duplicates it. Decorative icons paired with visible text get
-  `aria-hidden="true"` so they are not announced twice.
-- Text a user controls (file names, decrypted text, credential title, label,
-  value, and notes in `web/src/lib/components/CredentialView.svelte`, typed
-  input values) never widens the page or pushes a control off-screen, at 360px
-  wide or wider. Wrap long unbroken text with `[overflow-wrap:anywhere]` or
-  `break-all`; Tailwind `break-words` (`overflow-wrap: break-word`) does not
-  shrink a grid or flex item's minimum width, so a 200-character word still
-  widens the page. Truncate single-line values with `w-full truncate` and put
-  the full value in `title` — see the `<input>` in
-  `web/src/lib/components/UrlField.svelte`; a truncated flex child also needs
-  `min-w-0`. Page-level grids set `grid-cols-[minmax(0,1fr)]` so one wide child
-  cannot widen the page — see `web/src/lib/components/DeliveryFrame.svelte` and
-  `web/src/lib/components/OpenSecretPage.svelte`.
-  A component that renders user text gets a browser check that fills it with a
-  200-character unbroken value and asserts
-  `document.documentElement.scrollWidth <= innerWidth` — see the
-  "long unbroken credential text" test in
-  `web/src/lib/components/OpenSecretPage.browser.mjs`.
-- Layouts hold at 150% text size at 320px wide or wider. The 320px floor
-  applies to enlarged text; the rule for 200-character user-controlled text
-  keeps its own 360px floor.
-  `web/src/app.html` sets `<meta name="text-scale" content="scale">`, so rem
-  sizes follow the OS text-size setting; browser checks simulate it with
-  `document.documentElement.style.fontSize = '150%'`. A block sized in rem
-  inside a narrow row also gets `min-w-0` or `max-w-full` so it can shrink, and
-  a square block uses `aspect-square w-*` in place of `size-*` so its height
-  shrinks with its width — see `<QrCode>` in
-  `web/src/lib/components/QrModal.svelte` and the `lg` caps in
-  `web/src/lib/components/VerifyDigits.svelte`. A button whose label can
-  outgrow it uses `whitespace-normal` with a `min-h-*` in place of a fixed
-  `h-*` — see the `cta` size in `web/src/lib/components/ui/button/button.svelte`.
-  A dialog sets `grid-cols-[minmax(0,1fr)]`, `max-h-[calc(100dvh-1.5rem)]`, and
-  `overflow-y-auto` — see `web/src/lib/components/ConfirmDialog.svelte`.
-  `document.documentElement.scrollWidth` does not see a `position: fixed`
-  dialog, so dialog browser checks call `assertDialogFits` from
-  `web/src/lib/components/dialog-fit.mjs`.
+  `web/src/lib/crypto/access.ts:KDF_ITERATIONS`). Avoid implied context, "as
+  mentioned above" or "the above", bare pronouns ("this", "it", "that"
+  referring to another section), and asserted facts without a code or doc
+  reference. A reader landing in any directory must understand a statement
+  without reading another file.
+
+## Web UI Accessibility and Layout Rules
+
+- **Accessible names:** Every interactive element needs an accessible name.
+  Icon-only buttons and links (such as a single `<...Icon>` child) require
+  `aria-label` (see `web/src/lib/components/ThemeToggle.svelte` and
+  `web/src/lib/components/UrlField.svelte`). Text inputs, selects, and textareas
+  need `<Label for="…">` or `aria-label` (see `<Label for="secret-text">` in
+  `web/src/lib/components/CreateSecretPage.svelte`). Do not duplicate visible
+  text in `aria-label`. Mark decorative icons next to visible text with
+  `aria-hidden="true"`.
+- **User-controlled text overflow (360px+ floor):** User-controlled strings
+  (file names, decrypted text, credential title, label, value, and notes in
+  `web/src/lib/components/CredentialView.svelte`, and typed input values) must
+  never widen the page or push controls off-screen at 360px or wider.
+  - Wrap unbroken strings with `[overflow-wrap:anywhere]` or `break-all`.
+    Tailwind `break-words` (`overflow-wrap: break-word`) does not shrink a
+    grid or flex item's minimum width, so a 200-character word still widens
+    the page.
+  - Truncate single-line values with `w-full truncate` (plus `min-w-0` on flex
+    children) and put the full value in `title` (see `<input>` in
+    `web/src/lib/components/UrlField.svelte`).
+  - Set `grid-cols-[minmax(0,1fr)]` on page-level grids (see
+    `web/src/lib/components/DeliveryFrame.svelte` and
+    `web/src/lib/components/OpenSecretPage.svelte`).
+  - Cover components rendering user text with a browser test using a
+    200-character unbroken value asserting
+    `document.documentElement.scrollWidth <= innerWidth` (see "long unbroken
+    credential text" in `web/src/lib/components/OpenSecretPage.browser.mjs`).
+- **Enlarged text scaling (150% text size at 320px+ floor):** Layouts must hold
+  at 150% text size at 320px or wider (`web/src/app.html` sets
+  `<meta name="text-scale" content="scale">`; browser tests simulate this with
+  `document.documentElement.style.fontSize = '150%'`). The 200-character
+  user-text rule keeps its own 360px floor.
+  - Give `rem`-sized blocks inside narrow rows `min-w-0` or `max-w-full`. Use
+    `aspect-square w-*` instead of `size-*` for squares so height shrinks with
+    width (see `<QrCode>` in `web/src/lib/components/QrModal.svelte` and `lg`
+    caps in `web/src/lib/components/VerifyDigits.svelte`).
+  - Use `whitespace-normal` and `min-h-*` instead of fixed `h-*` on buttons
+    whose labels can wrap (see `cta` in
+    `web/src/lib/components/ui/button/button.svelte`).
+  - Set `grid-cols-[minmax(0,1fr)]`, `max-h-[calc(100dvh-1.5rem)]`, and
+    `overflow-y-auto` on dialogs (see
+    `web/src/lib/components/ConfirmDialog.svelte`). Because `scrollWidth` ignores
+    `position: fixed` dialogs, dialog browser tests must call `assertDialogFits`
+    from `web/src/lib/components/dialog-fit.mjs`.

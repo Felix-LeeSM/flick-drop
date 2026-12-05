@@ -8,65 +8,303 @@ status: stable
 
 # Live Relay Architecture and Security
 
-Live Transfer (`/api/pipe/*`, `internal/piperelay`) streams an age-encrypted payload from one browser to another through API memory, hopping from the sender's API replica to the receiver's (`service-topology.md`). It writes nothing to PostgreSQL or object storage, and its waiting-room metadata lives in non-persistent Valkey.
+Live Transfer (`/api/pipe/*`, `internal/piperelay`) streams an age-encrypted
+payload directly from one device to another through API memory, hopping from
+the sender's API replica to the receiver's (`service-topology.md`). It writes
+nothing to PostgreSQL or object storage; waiting-room metadata lives in
+non-persistent Valkey.
 
 ## Coordinator and Valkey Rendezvous (`internal/piperelay`)
 
-- `internal/piperelay/coordinator.go` implements `Coordinator` and its public methods (`Init`, `Join`, `Status`, `Wait`, `Select`, `Decline`, `Leave`, `Cancel`, `ActiveSessions`, `Drain`, `Close`).
-- `internal/piperelay/room.go` stores rendezvous state in Valkey: one hash per session, `{Namespace}room:{roomID}` (fields `rev` and `state`, JSON of `room`), where `roomID` is the hex HMAC-SHA-256 of the 6-digit code under `CoordinatorOptions.KeySalt` (`FLICK_RATELIMIT_KEY_SALT`). Every write is a compare-and-set (`casRoomScript`) that publishes on `{Namespace}ev:{roomID}` in the same Lua call; `Coordinator.update` re-reads and retries a lost race.
-- Each API process holds one Pub/Sub pattern subscription (`{Namespace}ev:*`) and fans it out to local waiters through `roomHub` (`internal/piperelay/room.go`). A waiter registers before reading the room and re-reads at least every `resyncInterval` (2 seconds), so a lost Pub/Sub message only delays wake-up.
-- `Coordinator.settle` (`internal/piperelay/room.go`) applies end rules on every read: the 3-minute window closing ends a room with `ErrExpired`; a chosen connection that has not opened `Receive` within `CoordinatorOptions.PresenceTimeout` (`defaultPresenceTimeout`, 10 seconds) ends it with `ErrSessionClosed`; a streaming room ends only past `MaxTransferDuration` (`defaultMaxTransferDuration`, 10 minutes). `Coordinator.cleanOnce` runs the same rules every `CleanInterval` (30 seconds) on every replica.
-- Bounded concurrency: `{Namespace}rooms` (a sorted set scored by each room's deadline) caps live sessions across replicas at `FLICK_PIPE_MAX_CONCURRENT` (default 100) in `createRoomScript`.
-- `Coordinator.Drain` makes open `Status` and `Wait` calls answer immediately; `cmd/flick-api/main.go` calls it on `SIGTERM` before the 50-second `shutdownTimeout`, so waiting browsers re-poll through another replica.
-- `Coordinator.Close` leaves rooms in Valkey untouched (other replicas keep serving them) and stops every goroutine the coordinator started.
-- A Valkey error surfaces as `ErrUnavailable` (`internal/httpapi/piperelay.go:writePipeError` answers `503 service_unavailable`). The loops waiting for the other side (`Receive` before the stream arrives and `waitForReceiver` inside `Send`) treat a failed read as transient and re-read at the next `resyncInterval` until the window closes, because the shared Valkey client (`internal/httpapi/ratelimit.go`) never retries and times out after 250 ms (`TestStream_SenderSurvivesOneFailedReadWhileWaiting`, `TestStream_ReceiverSurvivesOneFailedReadWhileWaiting`).
+- **Public coordinator API:** `internal/piperelay/coordinator.go` implements
+  `Coordinator` (`Init`, `Join`, `Status`, `Wait`, `Select`, `Decline`,
+  `Leave`, `Cancel`, `ActiveSessions`, `Drain`, `Close`).
+- **Room state and CAS:** `internal/piperelay/room.go` stores one Valkey hash
+  per session at `{Namespace}room:{roomID}` with fields `rev` and `state` (JSON
+  of `room`). `roomID` is the hex HMAC-SHA-256 of the 6-digit code under
+  `CoordinatorOptions.KeySalt` (`FLICK_RATELIMIT_KEY_SALT`). Every write uses
+  compare-and-set (`casRoomScript`) and publishes on `{Namespace}ev:{roomID}`
+  in the same Lua call; `Coordinator.update` re-reads and retries on conflict.
+- **Event fan-out and resync:** Each API replica holds one pattern subscription
+  (`{Namespace}ev:*`) and fans notifications out to local waiters via `roomHub`
+  (`internal/piperelay/room.go`). Waiters register before reading the room and
+  re-read every `resyncInterval` (2 seconds), so a dropped Pub/Sub message only
+  delays wake-up.
+- **Expiration and settlement:** `Coordinator.settle` applies end rules on
+  every read:
+  - 3-minute rendezvous window closing ends the room with `ErrExpired`.
+  - A chosen connection that fails to open `Receive` within
+    `CoordinatorOptions.PresenceTimeout` (`defaultPresenceTimeout`, 10 seconds)
+    ends the room with `ErrSessionClosed`.
+  - A streaming room ends only after `MaxTransferDuration`
+    (`defaultMaxTransferDuration`, 10 minutes).
+  - `Coordinator.cleanOnce` enforces the same rules every `CleanInterval`
+    (30 seconds) on each replica.
+- **Concurrency cap:** `{Namespace}rooms` (sorted set scored by deadline) caps
+  concurrent sessions across replicas at `FLICK_PIPE_MAX_CONCURRENT` (default
+  100) inside `createRoomScript`.
+- **Graceful shutdown:** On `SIGTERM`, `cmd/flick-api/main.go` calls
+  `Coordinator.Drain` before the 50-second `shutdownTimeout`, waking open
+  `Status` and `Wait` calls so browsers re-poll another replica.
+  `Coordinator.Close` stops local goroutines without deleting Valkey rooms.
+- **Transient Valkey failures:** Valkey errors surface as `ErrUnavailable`
+  (`internal/httpapi/piperelay.go:writePipeError` returns `503
+  service_unavailable`). Because the shared Valkey client
+  (`internal/httpapi/ratelimit.go`) times out after 250 ms without retries,
+  `Receive` (pre-stream) and `waitForReceiver` in `Send` treat single read
+  errors as transient and re-read at `resyncInterval` until the window closes
+  (`TestStream_SenderSurvivesOneFailedReadWhileWaiting`,
+  `TestStream_ReceiverSurvivesOneFailedReadWhileWaiting`).
 
 ## Pod-to-Pod Stream Path (`internal/piperelay/stream.go`)
 
-- `Receive` registers a local `streamSlot`, writes the connection as attached and `CoordinatorOptions.AdvertiseIP` (`FLICK_POD_IP`, `127.0.0.1` outside Kubernetes) into the room, then waits for the stream.
-- `Send` claims the sender side once (`room.SenderClaimed`; a second `Send` returns `ErrAlreadyConnected`), so every later failure inside `Send` ends the session (`causeClosed`) instead of leaving the receiver waiting. It waits for the receiver (`waitForReceiver`), draws a one-time stream secret, writes only its SHA-256 and the stream start into the room, and POSTs the body to `http://{room.ReceiverIP}:{CoordinatorOptions.InternalPort}` + `StreamPathPrefix` + `roomID` with `InternalTokenHeader` and `StreamSecretHeader`. The kind and encrypted filename travel only as headers on that request.
-- `Coordinator.serveStream` (mounted by `cmd/flick-api/main.go` on `FLICK_INTERNAL_HTTP_PORT`, kept inside `internal/piperelay` because it is relay transport rather than a public API endpoint) requires `FLICK_INTERNAL_TOKEN`, a valid room ID, a waiting local slot, a streaming room, and the matching secret, then copies the body into an `io.Pipe` read by the receiver's response through a pooled, cleared 64 KiB buffer (`copyWithPool`). It answers `200` only after the receiver finishes reading.
-- `Send` (`Coordinator.stream`) returns the sender body's read error on failure (`502 transfer_failed`), `ErrExpired` past `MaxTransferDuration` (`410`), and `io.ErrClosedPipe` for any answer other than `200` (`502 receiver_disconnected`).
-- The stream client dials only an IP literal parsed with `netip.ParseAddr` on the configured internal port, never follows redirects (`http.ErrUseLastResponse`), and never uses an HTTP proxy (`newStreamTransport`), so a tampered room cannot aim it at another host or port. In Kubernetes, `deploy/base/api.yaml` `NetworkPolicy/flick-api` admits only other `flick-api` pods to `FLICK_INTERNAL_HTTP_PORT`.
-- The hop is plain HTTP inside the cluster network; the bytes on it are the same age ciphertext the browsers exchange.
+- **Receiver registration:** `Receive` registers a local `streamSlot`, marks
+  the connection attached with `CoordinatorOptions.AdvertiseIP`
+  (`FLICK_POD_IP`, or `127.0.0.1` outside Kubernetes), and waits for the stream.
+- **Sender handoff:** `Send` claims the sender side once (`room.SenderClaimed`;
+  a second call returns `ErrAlreadyConnected`), so later failures end the
+  session (`causeClosed`) instead of stranding the receiver. It waits via
+  `waitForReceiver`, generates a one-time stream secret, stores only its
+  SHA-256 and stream start time in Valkey, and POSTs the body to
+  `http://{room.ReceiverIP}:{CoordinatorOptions.InternalPort}` +
+  `StreamPathPrefix` + `roomID` with `InternalTokenHeader` and
+  `StreamSecretHeader`. Kind and encrypted filename travel only as request
+  headers.
+- **Internal stream handler:** `Coordinator.serveStream` (mounted by
+  `cmd/flick-api/main.go` on `FLICK_INTERNAL_HTTP_PORT`, kept in
+  `internal/piperelay` as relay transport) verifies `FLICK_INTERNAL_TOKEN`, a
+  valid room ID, a waiting local slot, a streaming room, and the matching
+  secret. It copies bytes into an `io.Pipe` for the receiver using a pooled,
+  cleared 64 KiB buffer (`copyWithPool`), answering `200` only after the
+  receiver finishes reading.
+- **Error mapping:** `Send` (`Coordinator.stream`) returns read errors as
+  `502 transfer_failed`, `ErrExpired` past `MaxTransferDuration` as `410`, and
+  any non-`200` peer response as `io.ErrClosedPipe` (`502
+  receiver_disconnected`).
+- **Transport isolation:** The stream client dials only IP literals parsed with
+  `netip.ParseAddr` on the configured internal port, refuses redirects
+  (`http.ErrUseLastResponse`), and disables HTTP proxies (`newStreamTransport`)
+  so tampered room state cannot redirect traffic. In Kubernetes,
+  `NetworkPolicy/flick-api` (`deploy/base/api.yaml`) admits only other
+  `flick-api` pods to `FLICK_INTERNAL_HTTP_PORT`. The intra-cluster hop uses
+  plain HTTP carrying the browsers' age ciphertext.
 
-## End-to-End Encryption and What Valkey Holds
+## End-to-End Encryption and Valkey Boundary
 
-The stream is end-to-end encrypted against a passive server:
+Live transfers are end-to-end encrypted against a passive server:
 
-- The receiving browser generates a fresh hybrid ML-KEM-768 + X25519 age identity for each receive attempt (`web/src/lib/crypto/pipe.ts:createPipeReceiverKey`, built on `web/src/lib/crypto/age.ts:generateSecretIdentity`). The identity stays in that attempt's browser memory only (`web/src/lib/components/ReceiveCodeModal.svelte:joinAndReceive`): no browser storage, no URL, no request, no log.
-- `POST /api/pipe/join` carries only its public recipient as `{"recipient":"age1pq1..."}`. `internal/httpapi/piperelay.go:joinPipe` validates it (`validPipeRecipient`: prefix `age1pq1`, lowercase bech32 characters, at most `pipeRecipientMaxChars` 4,096 characters, canonical ML-KEM-768 + X25519 parse; otherwise `400 invalid_recipient`) and stores it on that connection in the Valkey room.
-- `GET /api/pipe/wait` hands recipients to the sender token holder only: each waiting row carries its recipient, and once `status` is `ready` the top-level `recipient` names the attached receiver's. Neither `/join`, `/status`, nor `/receive` returns a recipient to any receiver.
-- The sender encrypts the stream and filename to that recipient with age (`web/src/lib/state/pipe-relay.svelte.ts:streamPayload`, using `encryptToRecipient` and `encryptPipeFilename`); the receiver decrypts with its identity (`decryptWith`, `decryptPipeFilename`).
-- The server issues no key material for a code transfer: no salt, no passphrase, and the 6-digit code only routes requests. A curious or passive server, its logs, a dump of its memory, or a dump of Valkey therefore hold recipients and (memory only) ciphertext but nothing that decrypts the stream. A code transfer takes no passphrase on either side; the link tab's passphrase never reaches it.
+- **Ephemeral receiver key:** The receiving browser generates a fresh hybrid
+  `ML-KEM-768` + `X25519` age identity per attempt
+  (`web/src/lib/crypto/pipe.ts:createPipeReceiverKey` over
+  `web/src/lib/crypto/age.ts:generateSecretIdentity`). The identity stays in
+  that attempt's memory (`web/src/lib/components/ReceiveCodeModal.svelte:joinAndReceive`)
+  and never enters storage, URLs, requests, or logs.
+- **Public recipient upload:** `POST /api/pipe/join` sends only
+  `{"recipient":"age1pq1..."}`. `internal/httpapi/piperelay.go:joinPipe`
+  validates it via `validPipeRecipient` (prefix `age1pq1`, lowercase bech32,
+  at most `pipeRecipientMaxChars` 4,096 chars, canonical `ML-KEM-768` +
+  `X25519` parse; otherwise `400 invalid_recipient`) and stores it in the
+  Valkey room.
+- **Sender-only disclosure:** `GET /api/pipe/wait` returns recipients only to
+  the sender token holder (each waiting row's recipient, and the top-level
+  `recipient` when `status` is `ready`). `/join`, `/status`, and `/receive`
+  never return recipients.
+- **Ciphertext and filename sealing:** The sender encrypts the stream and
+  filename to that recipient (`web/src/lib/state/pipe-relay.svelte.ts:streamPayload`
+  via `encryptToRecipient` and `encryptPipeFilename`); the receiver decrypts
+  with its identity (`decryptWith`, `decryptPipeFilename`).
+- **Zero server key material:** The server issues no salt or passphrase, and
+  the 6-digit code only routes requests. A passive server, its logs, memory
+  dumps, or Valkey snapshots contain no decryption keys. Live transfers never
+  use a passphrase.
 
-**Valkey data boundary:** Valkey runs with `--save "" --appendonly no`, so nothing reaches disk. Each room hash is keyed by the HMAC-SHA-256 of the 6-digit code under `FLICK_RATELIMIT_KEY_SALT` (preventing bare SHA-256 brute-forcing of 900,000 codes). Its JSON state holds the SHA-256 of the sender token, each connection's ID, verification number, coarse device label, public age recipient, HMAC'd client key and network, the decline block list (HMAC'd client keys), the receiver replica's IP, the SHA-256 of the one-time stream secret, and timestamps. It never holds ciphertext, the encrypted filename, the 6-digit code, the sender token, the stream secret, or a raw client hash: `internal/piperelay/stream_test.go:TestStream_ValkeyHoldsNoCiphertextCodeOrToken` dumps every key mid-stream and checks the values for the ciphertext, the encrypted filename, the sender token, and the raw client hashes, and the key names for the code. The stream secret exists only inside `Send` and its outgoing request, so Valkey holds no more than the SHA-256 that `Send` writes. A room expires one minute after its own deadline (the 3-minute window, or `maxTransferDuration` once streaming), and an ended room stays one minute as a tombstone so devices still waiting learn how it ended. Anyone who can read Valkey can read the connection IDs and recipients of live rooms, so a deployment keeps Valkey reachable from the API replicas only: `deploy/base/valkey.yaml` `NetworkPolicy/valkey` admits `flick-api` pods alone, and the pod has no volume.
+### Valkey Data Boundary
 
-**Known limit (active server):** The key exchange is not authenticated against an actively malicious server, which could swap in its own recipient on `/wait`, decrypt, and re-encrypt to the real receiver. The 3-digit confirmation number does not detect this: the server draws it, and it is not derived from either key. Defending against an active server would require out-of-band recipient verification, which is not implemented.
+Valkey runs with `--save "" --appendonly no` so nothing writes to disk.
+
+- **Stored fields:** Each room hash is keyed by HMAC-SHA-256 of the 6-digit
+  code under `FLICK_RATELIMIT_KEY_SALT` (preventing bare SHA-256 brute-forcing
+  of 900,000 codes). Its JSON holds the sender token's SHA-256, connection IDs,
+  verification numbers, coarse device labels, public age recipients, HMAC'd
+  client keys and networks, the decline block list, the receiver replica IP,
+  the stream secret's SHA-256, and timestamps.
+- **Excluded fields:** Valkey never holds ciphertext, encrypted filenames,
+  6-digit codes, sender tokens, stream secrets, or raw client hashes.
+  `internal/piperelay/stream_test.go:TestStream_ValkeyHoldsNoCiphertextCodeOrToken`
+  dumps every Valkey key mid-stream and checks the values for the ciphertext,
+  the encrypted filename, the sender token, and the raw client hashes, and the
+  key names for the code. The stream secret is excluded by construction: it
+  exists only inside `Send` and its outgoing request, so Valkey holds no more
+  than the SHA-256 that `Send` writes.
+- **Retention and network isolation:** Rooms expire 1 minute after their
+  deadline (3-minute window or `maxTransferDuration`), and ended rooms remain
+  for 1 minute as tombstones so waiting devices see the outcome. Because anyone
+  reading Valkey sees live connection IDs and recipients,
+  `NetworkPolicy/valkey` (`deploy/base/valkey.yaml`) limits Valkey access to
+  `flick-api` pods only, with no persistent volume.
+
+### Known Limit (Active Server)
+
+The key exchange is not authenticated against an actively malicious server,
+which could substitute its own recipient on `/wait`, decrypt, and re-encrypt to
+the real receiver. The 3-digit verification number does not detect this because
+the server generates it independently of the keys. Defending against an active
+server would require out-of-band recipient verification, which is not
+implemented.
 
 ## Credentials, Waiting-Room Confirmation, and Presence Leases
 
-- `POST /api/pipe/init` returns the 6-digit code and a random sender token. Only the sender token unlocks `/wait`, `/select`, `/decline`, `/cancel`, and `/send`; a wrong token answers `404` like an unknown code (no code oracle). With the right token, `/select` and `/decline` answer `409 not_pending` for a connection that already left or never existed. `Cancel` on an ended session answers `ErrNotFound` (`404`) like a wrong token (`internal/piperelay/coordinator.go` `Coordinator.Cancel`).
-- `POST /api/pipe/join` is the only call that accepts a bare 6-digit code. It is rate-limited by `FLICK_OPEN_RATE_PER_MIN` per client network (IPv6 collapsed to `/64`, `internal/httpapi/ratelimit.go:clientNetwork`; `/api/pipe/join` and `/api/v1/pipe/join` share one bucket) and returns an unguessable `crypto/rand` connection ID required by `/status` and `/receive`.
-- Every live relay session is a waiting room holding up to `MaxPendingConnections` (10) pending connections, at most `MaxPendingPerNetwork` (3) per client network (next gets `409 network_full`), each with its own `crypto/rand` 3-digit verification number unique among waiting connections and independent of the 6-digit code.
-- The receiver reads its 3-digit number to the sender over another channel (voice, chat); the sender sees every waiting connection with its number, a coarse device label such as "Safari on iPhone", and its wait time, then selects the matching row (`Select`). Every other waiting connection ends with `ErrNotSelected` ("The sender chose another device") and receives nothing.
-- The check is the sender's eyes: there is no receiver-side typing or mutual confirmation, and it proves only that the stream goes to the device that showed that number. It does not defend against a compromised server, which draws the numbers and could swap the recipient (the active-server known limit above).
-- A waiting receiver long-polls `Coordinator.Status` (up to `internal/httpapi/piperelay.go:pipeStatusMaxHold`, 10 seconds, per poll so proxies such as Cloudflare with a 100-second idle cut never see silence) and calls `Receive` only once selected (`Receive` while still waiting returns `409 awaiting_decision`).
-- A waiting connection counts as present while `{Namespace}poll:{roomID}:{SHA-256 of connection ID}` exists: `Join` creates it, and each `Status` call raises its TTL to at least the poll's hold plus `PresenceTimeout` (10 s) when it starts and, when it ends, raises it to at least `PresenceTimeout` and neither step ever shortens it, so a shorter poll never cuts the lease of one still open beside it (`acquireLeaseScript`, `releaseLeaseScript`), so a receiver whose network died leaves the sender's list within about 20 seconds (`TestCoordinator_OpenStatusPollLongerThanThePresenceTimeoutKeepsTheRow` checks that an open poll outlasting `PresenceTimeout` keeps its row). `Coordinator.pruneIdle` drops expired leases, freeing the slot without a decline or burn.
-- **Leave:** a waiting receiver that closes the dialog, starts over, or hides the page calls `POST /api/pipe/leave` with its code and connection ID (`web/src/lib/components/ReceiveCodeModal.svelte:leaveWaitingRoom`, a `keepalive` fetch so it outlives a closing tab). `Coordinator.Leave` removes that waiting connection and bumps the room version, so the sender's `Wait` drops the row at once instead of after `PresenceTimeout`. It blocks nothing (the device may join again). An unknown connection ID answers `ErrNotFound` (`404`) exactly like an unknown code, because `/leave` has no rate limit and must not reveal which codes are live; a connection already declined, chosen, not chosen, or receiving answers `ErrNotPending` (`409`). A receiver that loses its network without leaving still drops only after its open poll's hold plus `PresenceTimeout` (about 20 seconds at most).
-- One connection holds at most `MaxStatusPollsPerConnection` (2) open `Status` calls (`409 poll_in_progress`), tracked in `{Namespace}polls:{roomID}:{SHA-256 of connection ID}` scored by hold + `PresenceTimeout` so a killed replica's stale polls stop counting (`TestCoordinator_DeadReplicaPollStopsCounting`). `/status` is also rate-limited to 120 calls/min per client network (`internal/httpapi/piperelay.go:pipeStatusRatePerMinute`), so a connection ID cannot pile up server goroutines and sockets.
-- **Decline:** `Decline` ends that connection (`ErrDeclined`, "The sender declined this device"), reopens its slot, and keeps the session alive. It blocks the same client key (HMAC under `FLICK_RATELIMIT_KEY_SALT` of SHA-256(client network + User-Agent), with the client network resolved like the rate limiter's, `internal/httpapi/piperelay.go:pipeJoinClient`) for the session's lifetime. The block is deliberately coarse: another device behind the same NAT or IPv6 /64 with the same browser and OS string is blocked too for that one short session, and a determined person can change network or User-Agent to get back in; the sender can deny them again.
-- The declined browser also records a SHA-256 of code + `sessionExpiresAt` (computed once when `/join` answered) in `sessionStorage` (`web/src/lib/state/pipe-declined.ts`), so a reload does not ask again and the memory lapses with that session. The entry never holds the code itself or any key, and a 6-digit code's hash is brute-forceable, so it is treated as no more secret than the code the user already typed on that device.
-- **No burn on rejected receivers:** A wrong 6-digit code never reaches a session (the code is the lookup key), so a per-session failed-attempt counter could only ever count people who held the right code. Late, extra, declined, idle, room-full (`409 room_full`, the 11th waiting device), or network-full receivers therefore never end or count against a session; online code guessing is bounded only by the `/join` rate limit (per client network) and the 3-minute window. `/join` and `/select` return `410 expired` once the window closed, even before cleanup removes the session.
-- **Started streams are never cut by a burn:** `Cancel` returns `409 streaming` once bytes flow, and `settle` skips streaming rooms until `MaxTransferDuration` (10 minutes). `Cancel`, TTL settlement, and `Send` marking stream start all use CAS on the Valkey room, so a cancel racing a starting stream either ends the session before any byte flows or loses with `409 streaming` (`TestCoordinator_CancelRacingSendNeverCutsAStream`). Only the stream itself failing, either side disconnecting, or a replica still streaming when `cmd/flick-api/main.go:shutdownTimeout` (50 s) ends cuts it.
-- **Residual risks:** A holder of the right 6-digit code can keep slots for the session's 3-minute window, up to `MaxPendingPerNetwork` per network, by polling `/status` or by re-joining roughly every 10 s as each idle connection drops (spending only `/join` rate-limit tokens). Filling all 10 slots takes at least 4 networks, and the sender sees every such row and can `Decline` it, but a code holder with many networks can still crowd the room until the sender asks for a new code. An IPv6 `/56` (256 `/64`s) or `/48` (65,536) holder gets that many join buckets and per-network caps. A global or per-session cap on joins is a possible future hardening; it is not implemented. A replica killed without `SIGTERM` leaves its open `Status` polls counted for up to 10 + 10 s, potentially causing `ErrPollInProgress` for that connection until expiry.
-- The API never logs 6-digit codes, verification numbers, room IDs, sender tokens, connection IDs, client keys, recipients, or User-Agents. Device labels live in the session's Valkey room only, for the session's lifetime plus the one-minute tombstone.
+### Authorization and Rate Limits
 
-## CLI flow
+- `POST /api/pipe/init` returns the 6-digit code and a random sender token.
+  Only that token authorizes `/wait`, `/select`, `/decline`, `/cancel`, and
+  `/send`. A wrong token returns `404` like an unknown code (no code oracle).
+  `/select` and `/decline` return `409 not_pending` for non-pending
+  connections; `Cancel` on an ended session returns `ErrNotFound` (`404`,
+  `internal/piperelay/coordinator.go:Coordinator.Cancel`).
+- `POST /api/pipe/join` is the sole endpoint accepting a bare 6-digit code. It
+  is rate-limited by `FLICK_OPEN_RATE_PER_MIN` per client network (IPv6
+  collapsed to `/64`, `internal/httpapi/ratelimit.go:clientNetwork`;
+  `/api/pipe/join` and `/api/v1/pipe/join` share a bucket) and returns a
+  `crypto/rand` connection ID required by `/status` and `/receive`.
+- Each room holds up to `MaxPendingConnections` (10) waiting devices and at
+  most `MaxPendingPerNetwork` (3) per client network (excess receives
+  `409 network_full`). Each waiting device gets a unique `crypto/rand` 3-digit
+  verification number independent of the 6-digit code.
 
-The `flick` CLI (`cmd/flick/main.go` `sendLive`, `joinLive` over `internal/flickcli/pipe.go`) is a second client of the same contract. Its requests carry `User-Agent: flick-cli/<version>`, which the waiting row shows as `Flick CLI` (`internal/httpapi/pipedevice.go:pipeDeviceLabel`). The cli/v0.3.0 names `flick live` and `flick join` still work and print one stderr line naming the new form.
+### Waiting-Room Selection
 
-- `flick send -live [text|-file|-credential]` mints the room, prints the 6-digit code on stdout (on stderr under `-json`, so stdout stays one JSON object), names on stderr the two ways in — the browser link `<server>/#code=<code>`, which opens the web's Enter Code dialog, and the terminal command `flick open '<server>/#code=<code>'` (quoted, because zsh `extendedglob` reads `#` as a glob operator) — and long-polls `/wait`. `-ttl`, `-passphrase`, and `-share-url` are refused with `-live`, because a live transfer is never stored. The receiver is confirmed by its 3-digit number: on a terminal the sender types the number shown on a waiting row (`d<nnn>` declines, Enter keeps waiting); `-confirm auto` sends to the lowest-index row and `-confirm <nnn>` waits for that number, so agents and scripts never guess. Without a terminal and no `-confirm`, the command refuses before `/init`, so no room is burned.
-- After `select`, the CLI waits for `status: ready`, encrypts the payload to the chosen row's recipient string (`clientcrypto.EncryptToRecipient`; files stream through a temp ciphertext file like `sealFileToRecipient`), and `POST /send` carries the raw age bytes with `Flick-Kind` and, for files, `Flick-Encrypted-Filename`. The sender refuses text above the deployment's inline limit, a file above `max_file_bytes`, and a directory before `/init` (a web sender is not so capped). Every sender exit that does not complete the transfer — Ctrl-C at any prompt, a payload that cannot be encrypted after `select`, a failed `/send`, a dropped long poll — fires best-effort `/cancel`, so a chosen receiver is released at once; the relay itself refuses to cut a stream once bytes flow (`Cancel` answers `409 streaming`). The flow never re-encrypts or re-selects after a failure. A `409 not_pending` on select or decline means the row already left; the CLI keeps polling instead of ending the session. Both long polls retry one 5xx or dropped connection and never an abort or a 4xx, like the browser's `fetchLongPoll` (`web/src/lib/crypto/pipe.ts`).
-- `flick open <code>` (`305817`, `305-817`, or `<server>/#code=<code>`, whose origin becomes the server) reads the deployment limits, joins with a fresh hybrid identity per attempt (only the recipient string travels), prints the 3-digit verification number on stderr, reserves its output destination, and only then long-polls `/status` and opens `/receive`. The relay answers that stream only once the sender's bytes arrive, and a chosen connection has ten seconds to attach after selection, so nothing slow may sit between them. The destination is the text one — `-output`, or `flick-live-<code>.txt` under `-output-dir` — and a file reply reuses `-output` or lands under its decrypted name; a join that ends before the stream opens takes the reserved file back. The stream is decrypted under the same destination rules as `flick open`: a reserved 0600 file with only its path on stdout unless `-reveal`. Cancelling while waiting fires best-effort `/leave`.
-- The CLI never logs the code, tokens, connection IDs, or recipients; header tokens travel only in `X-Flick-Pipe-Sender` and `X-Flick-Pipe-Connection`, and a pipe request never follows a redirect (`internal/flickcli/pipe.go:pipeRequest` reports it as `redirect_refused`), so those credentials stay on the configured origin.
+- The receiver reads its 3-digit number to the sender out of band (voice or
+  chat). The sender sees each waiting device's number, coarse device label
+  (such as "Safari on iPhone"), and wait time, then calls `Select`. Unselected
+  devices end with `ErrNotSelected` ("The sender chose another device").
+- This check confirms only that the stream goes to the device displaying that
+  number; it does not protect against a compromised server.
+- Waiting receivers long-poll `Coordinator.Status` (up to
+  `internal/httpapi/piperelay.go:pipeStatusMaxHold`, 10 seconds, staying well
+  below 100-second proxy idle timeouts such as Cloudflare) and call `Receive`
+  only after selection (`Receive` while waiting returns `409 awaiting_decision`).
+
+### Presence Leases, Leave, and Poll Caps
+
+- **Presence leases:** A waiting connection is present while
+  `{Namespace}poll:{roomID}:{SHA-256(connectionID)}` exists. `Join` creates it;
+  each `Status` poll raises its TTL to at least `hold + PresenceTimeout` (10 s)
+  on start (`acquireLeaseScript`) and at least `PresenceTimeout` on exit
+  (`releaseLeaseScript`). Neither step ever shortens an existing TTL, so a
+  shorter poll never truncates a concurrent longer poll
+  (`TestCoordinator_OpenStatusPollLongerThanThePresenceTimeoutKeepsTheRow`). A
+  disconnected receiver drops within ~20 seconds via `Coordinator.pruneIdle`,
+  freeing the slot without declining or burning the room.
+- **Explicit leave (`POST /api/pipe/leave`):** When a waiting receiver closes
+  the dialog, resets, or hides the page,
+  `web/src/lib/components/ReceiveCodeModal.svelte:leaveWaitingRoom` sends a
+  `keepalive` fetch with code and connection ID. `Coordinator.Leave` removes
+  the row and bumps the room version immediately without blocking future joins.
+  Unknown connection IDs return `ErrNotFound` (`404`, matching unknown codes
+  since `/leave` is unthrottled); already-decided or receiving connections
+  return `ErrNotPending` (`409`).
+- **Concurrent poll cap:** One connection may hold at most
+  `MaxStatusPollsPerConnection` (2) open `Status` calls (`409 poll_in_progress`),
+  tracked in `{Namespace}polls:{roomID}:{SHA-256(connectionID)}` scored by
+  `hold + PresenceTimeout` so crashed replicas' polls expire
+  (`TestCoordinator_DeadReplicaPollStopsCounting`). `/status` is also
+  rate-limited to 120 calls/min per client network
+  (`internal/httpapi/piperelay.go:pipeStatusRatePerMinute`).
+
+### Decline, No-Burn Policy, and Active Streams
+
+- **Decline:** `Decline` ends the target connection (`ErrDeclined`), frees its
+  slot, keeps the room alive, and blocks that client key (HMAC under
+  `FLICK_RATELIMIT_KEY_SALT` of `SHA-256(client network + User-Agent)`,
+  `internal/httpapi/piperelay.go:pipeJoinClient`) for the room's lifetime. This
+  coarse block can also affect another device sharing the same NAT or IPv6
+  `/64` and browser string, and can be bypassed by changing network or
+  User-Agent (the sender can decline again).
+- **Declined-code memory:** The declined browser stores an entry keyed by the
+  SHA-256 of the code alone, with `sessionExpiresAt` (computed once when
+  `/join` answered) as its value, in `sessionStorage`
+  (`web/src/lib/state/pipe-declined.ts:codeKey`), so a reload does not ask
+  again and the entry lapses with that session. The entry never holds the code
+  itself or any key. A 6-digit code's hash is brute-forceable, so the entry is
+  treated as no more secret than the code the user already typed on that
+  device.
+- **No burn on rejected receivers:** Wrong 6-digit codes never match a room.
+  Late, extra, declined, idle, room-full (`409 room_full`), or network-full
+  receivers never end or burn a session. Online guessing is bounded by the
+  `/join` rate limit and the 3-minute window; `/join` and `/select` return
+  `410 expired` once the window closes.
+- **Active streams are never burned:** Once streaming begins, `Cancel` returns
+  `409 streaming` and `settle` skips the room until `MaxTransferDuration`
+  (10 minutes). `Cancel`, TTL settlement, and stream start all use Valkey CAS,
+  so a cancel racing a starting stream either ends the session before any byte
+  flows or loses with `409 streaming`
+  (`TestCoordinator_CancelRacingSendNeverCutsAStream`). Only stream failure,
+  peer disconnect, or replica shutdown exceeding
+  `cmd/flick-api/main.go:shutdownTimeout` (50 s) ends an active stream.
+
+### Residual Risks and Logging
+
+- A holder of the valid 6-digit code can hold up to `MaxPendingPerNetwork`
+  slots per network for the 3-minute window by polling `/status` or re-joining
+  every ~10 s. Filling all 10 slots requires at least 4 networks (or an IPv6
+  `/56` or `/48` prefix, which grants 256 or 65,536 `/64` buckets). The sender
+  can decline unwanted rows or request a new code; a per-session join cap is
+  not currently implemented.
+- A replica killed without `SIGTERM` leaves its open `Status` polls counted for
+  up to 20 seconds (`10 s + 10 s`), potentially causing `ErrPollInProgress` for
+  that connection until expiry.
+- The API never logs 6-digit codes, verification numbers, room IDs, sender
+  tokens, connection IDs, client keys, recipients, or User-Agents. Device
+  labels exist only in Valkey for the room's lifetime plus the 1-minute
+  tombstone.
+
+## CLI Flow
+
+The `flick` CLI (`cmd/flick/main.go:sendLive`, `joinLive`, over
+`internal/flickcli/pipe.go`) implements the same protocol, sending
+`User-Agent: flick-cli/<version>` so the waiting row shows `Flick CLI`
+(`internal/httpapi/pipedevice.go:pipeDeviceLabel`). Legacy aliases `flick live`
+and `flick join` remain supported with a one-line stderr deprecation notice.
+
+### Sending (`flick send -live`)
+
+- Mints a room, prints the 6-digit code on stdout (or stderr under `-json` so
+  stdout stays a single JSON object), and prints the browser URL
+  `<server>/#code=<code>` and shell-quoted command
+  `flick open '<server>/#code=<code>'` (quoting avoids zsh `extendedglob`
+  treating `#` as a glob) on stderr.
+- Refuses `-ttl`, `-passphrase`, and `-share-url`. Also refuses text above the
+  inline limit, files above `max_file_bytes`, and directories before `/init`.
+- **Confirmation:** Interactive TTY reads the 3-digit number (`d<nnn>`
+  declines, Enter keeps waiting). Scripts pass `-confirm auto` (lowest-index
+  row) or `-confirm <nnn>`. Without a TTY or `-confirm`, the command exits
+  before `/init` so no room is wasted.
+- **Streaming and cleanup:** After `select` and `status: ready`, the CLI
+  encrypts to the chosen recipient (`clientcrypto.EncryptToRecipient`; files
+  spool through a temporary ciphertext file) and POSTs raw age bytes to `/send`
+  with `Flick-Kind` and `Flick-Encrypted-Filename`. Any non-completing exit
+  (Ctrl-C, encryption error, failed `/send`, dropped poll) sends best-effort
+  `/cancel` without re-encrypting or re-selecting. A `409 not_pending` on
+  select/decline keeps polling. Both long polls retry one 5xx or dropped
+  connection and never an abort or a 4xx, matching
+  `web/src/lib/crypto/pipe.ts:fetchLongPoll`.
+
+### Receiving (`flick open <code>`)
+
+- Accepts `305817`, `305-817`, or `<server>/#code=<code>` (deriving the server
+  from the link origin), fetches deployment limits, generates a fresh hybrid
+  identity, joins with only the recipient string, and prints the 3-digit
+  verification number on stderr.
+- Reserves its output destination before long-polling `/status` and calling
+  `/receive` (chosen connections have 10 seconds to attach, so nothing slow
+  runs in between). Text destinations use `-output` or
+  `flick-live-<code>.txt` in `-output-dir`; file replies reuse `-output` or use
+  the decrypted basename. Failed joins remove the reserved file.
+- Decryption follows `flick open` rules: writes to a `0600` file and prints
+  only the path unless `-reveal` is set. Cancelling while waiting sends
+  best-effort `/leave`.
+- The CLI never logs codes, tokens, connection IDs, or recipients. Tokens
+  travel only in `X-Flick-Pipe-Sender` and `X-Flick-Pipe-Connection`, and
+  `internal/flickcli/pipe.go:pipeRequest` refuses all redirects
+  (`redirect_refused`) so credentials never leave the configured origin.

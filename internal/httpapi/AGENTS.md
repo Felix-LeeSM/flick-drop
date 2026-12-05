@@ -7,31 +7,31 @@ tags: [agent-guide, go, httpapi]
 
 # `internal/httpapi/` Guide
 
-This package owns HTTP routing, middleware, handlers, and request/response
-mapping for public and internal API endpoints.
+Owns HTTP routing, middleware, handlers, and request/response mapping for
+public and internal API endpoints.
 
-Directory structure:
+## Directory Structure
 
-- Keep the package flat at first: router, middleware, handlers, DTO mapping, and
-  error responses can be separate files.
-- If routes split into stable subdomains, add a local `AGENTS.md` before adding
-  nested directories.
-- Handlers must not execute SQL directly, run migrations, set up NATS streams,
-  or call object-storage SDK logic. `internal/httpapi/router.go:Server` carries
-  the API `*sql.DB` for three uses only: `readyz` pings it, and two secret
-  handlers own a transaction boundary that spans two packages —
-  `internal/httpapi/secrets.go:Server.openAndCommit` opens a `BeginTx` and
-  passes the `*sql.Tx` to `secrets.Store.OpenTx`, and
-  `internal/httpapi/secrets.go:Server.enqueueOpenedObjectCleanup` opens one for
-  `events.OutboxStore.EnqueueTx`. The handler only begins, commits, and rolls
-  back; every query runs inside the domain or outbox method that receives the
-  `*sql.Tx`.
+- Keep the package flat with separate files for router, middleware, handlers,
+  DTO mapping, and error responses. Add a local `AGENTS.md` before introducing
+  nested subdirectories.
+- Handlers must never execute SQL directly, run migrations, configure NATS
+  streams, or call object-storage SDK logic.
+- `internal/httpapi/router.go:Server` holds the API `*sql.DB` for three narrow
+  purposes only:
+  - `readyz` pings the database.
+  - `internal/httpapi/secrets.go:Server.openAndCommit` opens a `BeginTx`
+    transaction and passes `*sql.Tx` to `secrets.Store.OpenTx`.
+  - `internal/httpapi/secrets.go:Server.enqueueOpenedObjectCleanup` opens a
+    transaction for `events.OutboxStore.EnqueueTx`.
+  - In both transaction handlers, the handler only begins, commits, and rolls
+    back; all SQL runs inside the domain or outbox method.
 
-Rules:
+## Rules
 
 - `contracts/openapi.yaml` is the public HTTP contract.
-- Handlers should translate HTTP into domain calls and map domain results back
-  to explicit responses.
-- Internal endpoints must require the internal token and must not become a
-  general admin API by accident.
+- Translate HTTP requests into domain calls and map domain results to explicit
+  responses.
+- Require the internal token on all internal endpoints and never turn them into
+  a general admin API.
 - Never accept passphrases or derived keys in API requests.

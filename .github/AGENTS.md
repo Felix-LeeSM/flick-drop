@@ -7,50 +7,47 @@ tags: [agent-guide, github, ci]
 
 # `.github/` Guide
 
-GitHub Actions should call `scripts/ci/*` instead of duplicating check logic.
+GitHub Actions workflows must delegate check logic to `scripts/ci/*` rather
+than duplicating scripts inline. CI is the required quality gate; do not rely
+on local git hooks.
 
-CI is the required project gate. Do not depend on local git hooks for repository
-correctness.
+## PR Checks
 
-PR checks should stay fast and deterministic:
+Keep PR checks fast and deterministic:
 
-- shell/static structure checks
-- Go unit/integration checks when `go.mod` exists
-- web checks when `web/package.json` exists
-- contract/env checks
+- Shell and static structure checks
+- Go unit and integration checks when `go.mod` exists
+- Web checks when `web/package.json` exists
+- Contract and environment checks
 - NATS compose smoke
 
-k3d and real OCI smoke tests should run only on schedule, manual dispatch, or a
-dedicated workflow after deploy manifests and credentials exist.
+Run k3d and real OCI smoke tests only on schedule, manual dispatch, or a
+dedicated workflow.
 
-`.github/workflows/canary.yml` is the scheduled synthetic canary: every 15
-minutes it runs `scripts/smoke/canary.sh` (`health`, `text`, `file`) against
-the origin in the repository variable `FLICK_CANARY_URL`, and skips when that
-variable is unset. It creates two secrets per run (at most four with its single
-65-second retry) to stay under
-`internal/config/defaults.go:defaultCreateRatePerMinute`; keep any new check
-within that budget. Details: `docs/architecture/ci-testing.md`, "Synthetic
-Canary".
+## Synthetic Canary
 
-Repository policy:
+`.github/workflows/canary.yml` runs `scripts/smoke/canary.sh` (`health`,
+`text`, `file`) every 15 minutes against `FLICK_CANARY_URL` and skips when
+unset. It creates 2 secrets per run (at most 4 with its single 65-second retry)
+to stay below `internal/config/defaults.go:defaultCreateRatePerMinute`. Keep
+any new check within that budget. See `docs/architecture/ci-testing.md`
+("Synthetic Canary").
 
-- `main` is protected.
-- Require PRs, `Repo checks`, `NATS smoke`, and `Review gate` before merging
-  after the review gate workflow is installed on `main`.
+## Repository Policy
+
+- `main` is protected with squash merge as the default strategy.
+- Require PRs, `Repo checks`, `NATS smoke`, and `Review gate` before merging.
 - Do not require `k3d smoke` for PR merge.
-- Keep squash merge as the default merge strategy.
 
-Review gate policy:
+## Review Gate Policy
 
-- Run the gate on `pull_request` events for metadata checks only. (2026-11-16:
-  switched from `pull_request_target` after that pipeline began failing at
-  startup for this repository following a GitHub incident.) The checkout stays
-  pinned to the base commit, so PR head code is still never executed.
-- Do not checkout, build, test, or execute PR head code in review-gate jobs.
-- Keep `permissions` least-privilege.
-- Require a `## Flick Subagent Review` PR comment created after the latest
-  commit and carrying the exact PR head SHA.
+- Trigger on `pull_request` for metadata checks only, keeping checkout pinned
+  to the base commit so PR head code is never built, tested, or executed. The
+  gate switched from `pull_request_target` on 2026-11-16, after that pipeline
+  began failing at startup for this repository following a GitHub incident.
+- Keep workflow `permissions` least-privilege.
+- Require a `## Flick Subagent Review` PR comment authored after the latest
+  commit and naming the exact PR head SHA.
 - Publish the required `Review gate` commit status against the PR head SHA.
-- `review:approved` must be applied after the latest approving subagent review
-  comment.
-- `review:changes-requested` must block merge.
+- Apply `review:approved` only after the latest approving subagent review
+  comment; `review:changes-requested` blocks merge.

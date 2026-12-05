@@ -8,17 +8,20 @@ status: stable
 
 # Agent Workflow
 
-Flick uses directory-local `AGENTS.md` files, OKF v0.2 metadata/indexes, and temporary work notes instead of a full `memory/` tree.
-
-The goal is that a request like "implement this feature" is converted into a repeatable GitHub workflow before code changes begin.
+Flick uses directory-local `AGENTS.md` files, OKF v0.2 metadata and indexes,
+and temporary work notes instead of a project-wide `memory/` tree. Every
+implementation request follows a repeatable GitHub issue-and-PR workflow before
+code changes begin.
 
 ## Entry Rule
 
 1. Read root `AGENTS.md`.
-2. Read the nearest `AGENTS.md` for files being changed.
-3. Use root `index.md` (and subdirectory `index.md` files) to locate relevant architecture docs, runbooks, and active work notes.
+2. Read the nearest `AGENTS.md` for the files being changed.
+3. Use root `index.md` (and subdirectory `index.md` files) to locate relevant
+   architecture docs, runbooks, and active work notes.
 4. Read matching `docs/work/active/*.md` when one exists.
-5. Read the architecture document named by root `AGENTS.md` for the affected surface.
+5. Read the architecture document named by root `AGENTS.md` for the affected
+   surface.
 
 ## Default Work Path
 
@@ -37,13 +40,16 @@ user request
   -> squash merge
 ```
 
-Agents must not start implementation on `main` and must not commit directly to local `main`. If `main` is checked out, create a topic branch first. Open one PR per work unit; if a unit has no existing issue, create a tracking issue so the PR satisfies `Closes/Fixes/Resolves #number`.
+Never start implementation on `main` or commit directly to local `main`. When
+`main` is checked out, create a topic branch first. Open one PR per work unit;
+if no tracking issue exists, create one so the PR satisfies
+`Closes/Fixes/Resolves #number`.
 
 ## Milestones
 
 Milestones represent release-sized product slices, not individual PRs.
 
-Initial milestone shape (the GitHub milestone titles):
+Foundational GitHub milestone titles:
 
 - `M0: Repository Foundation`
 - `M1: Local Secret MVP`
@@ -51,44 +57,54 @@ Initial milestone shape (the GitHub milestone titles):
 - `M3: OCI Object Storage`
 - `M4: k3s Deployment`
 
-Product milestones from M8 onward are described in [ROADMAP.md](../ROADMAP.md); list every milestone with its state using `gh api 'repos/Felix-LeeSM/flick-drop/milestones?state=all'`.
-
-Each milestone should have: goal, included scope, non-goals, and expected verification level.
+Product milestones from M8 onward live in [ROADMAP.md](../ROADMAP.md). List
+every milestone with `gh api 'repos/Felix-LeeSM/flick-drop/milestones?state=all'`.
+Each milestone defines its goal, scope, non-goals, and verification level.
 
 ## Issues
 
-Issues are the default unit of work. A normal issue should be small enough for one PR and include goal, scope, acceptance criteria, affected areas, required reading, test plan, and out of scope.
-
-When a user request does not map to an existing issue, create or draft the issue before implementation. Do not use issue text as a substitute for updating durable architecture docs when a decision becomes permanent.
+Issues are the default unit of work, sized for a single PR with goal, scope,
+acceptance criteria, affected areas, required reading, test plan, and out of
+scope. Draft or create an issue before implementing unmapped requests, and
+record permanent decisions in `docs/architecture/` rather than leaving them in
+issue threads.
 
 ## Branches
 
-Branch names should include the issue number: `feature/<issue-number>-<slug>`, `fix/<issue-number>-<slug>`, `docs/<issue-number>-<slug>`, `chore/<issue-number>-<slug>`.
+Include the issue number in branch names: `feature/<issue-number>-<slug>`,
+`fix/<issue-number>-<slug>`, `docs/<issue-number>-<slug>`, or
+`chore/<issue-number>-<slug>`.
 
 ## Pull Requests
 
 Every PR must:
 
-- target `main` as base (`scripts/ci/review-gate.sh` rejects non-`main` bases)
-- link an issue with `Closes #number`, `Fixes #number`, or `Resolves #number`
-- have a milestone
-- use all PR template sections (`## Summary`, `## Linked Issue`, `## Acceptance Criteria`, `## PR Size`, `## Test Plan`, `## Review Notes`)
-- have no unchecked `- [ ]` checklist items before merge
-- stay within the default PR size target (≤10 changed files, ≤500 changed lines) unless a size exception is documented
-- have exactly one `type:*` label, at least one `area:*` label, and exactly one `risk:*` label
-- pass `Repo checks`, `NATS smoke`, and `Review gate`
+- Target `main` as base (`scripts/ci/review-gate.sh` rejects non-`main` bases).
+- Link an issue via `Closes #number`, `Fixes #number`, or `Resolves #number`.
+- Belong to a milestone.
+- Include all PR template sections (`## Summary`, `## Linked Issue`,
+  `## Acceptance Criteria`, `## PR Size`, `## Test Plan`, `## Review Notes`).
+- Have zero unchecked `- [ ]` items before merge.
+- Stay within the default size target (at most 10 changed files and 500 changed
+  lines) unless a size exception is documented.
+- Carry exactly one `type:*` label, at least one `area:*` label, and exactly
+  one `risk:*` label.
+- Pass `Repo checks`, `NATS smoke`, and `Review gate`.
 
-The PR body should carry acceptance criteria and verification evidence. Durable decisions still belong in `docs/architecture/` or `docs/runbook/`.
+Put acceptance criteria and verification evidence in the PR body; put durable
+decisions in `docs/architecture/` or `docs/runbook/`.
 
-The default PR size target is one issue, one behavior change, one review story. Hard review-gate size threshold: more than 20 changed files or more than 1,000 changed lines requires `risk:high` and a non-empty `Size exception:` entry in `## PR Size`.
-
-Prefer splitting work before using a size exception. Good exceptions include initial scaffold, generated lockfile churn, or a mechanical rename that is easier to review as one unit.
+Hard size threshold: more than 20 changed files or 1,000 changed lines requires
+`risk:high` and a non-empty `Size exception:` entry in `## PR Size`. Prefer
+splitting PRs first; valid exceptions include initial scaffolds, lockfile
+churn, or mechanical renames.
 
 ## Labels
 
 Label families: `type:*`, `area:*`, `risk:*`, `review:*`.
 
-`scripts/ci/review-gate.sh` derives required `area:*` and `risk:*` labels from changed paths. Pre-compute all required labels from `gh pr diff --name-only` when opening the PR to avoid round-trips:
+`scripts/ci/review-gate.sh` derives required `area:*` and `risk:*` labels from
+changed paths. Pre-compute them from `gh pr diff --name-only` when opening a PR:
 
 - `.github/*` → `area:github`
 - `.github/workflows/*`, `scripts/ci/*` → `area:ci` + `risk:medium` or `risk:high`
@@ -104,41 +120,96 @@ Label families: `type:*`, `area:*`, `risk:*`, `review:*`.
 
 ## Review Gate
 
-Flick uses label-based review because a single GitHub account cannot approve its own PR for native required reviews. Review results are always posted as PR comments.
+Flick uses label-based review because a single GitHub account cannot approve
+its own PR under native required reviews.
 
-1. Spawn a separate reviewer subagent in read-only mode with `.agents/skills/pr-review/SKILL.md`.
-2. Post the review result as a PR comment containing `## Flick Subagent Review`, `Decision: approve`, and `Head: <current PR head SHA>` (authored by an owner, member, or collaborator).
-3. Apply `review:approved` **after** the approving comment (`review:changes-requested` blocks merge).
+1. Spawn a separate read-only reviewer subagent using
+   `.agents/skills/pr-review/SKILL.md`.
+2. Post the review as a PR comment containing `## Flick Subagent Review`,
+   `Decision: approve`, and `Head: <current PR head SHA>` (authored by an
+   owner, member, or collaborator).
+3. Apply `review:approved` **after** posting the approving comment
+   (`review:changes-requested` blocks merge).
 
-The main agent may orchestrate review, summarize findings, and update PR metadata, but it must not treat its own implementation pass as the review. If a new commit is pushed after approval, the existing review comment no longer satisfies the gate because it references the previous head SHA: review the new head, add a new review comment, then remove and re-apply `review:approved`.
+The main agent may orchestrate review and update PR metadata, but must never
+treat its own implementation pass as the review. Any new commit invalidates the
+prior `Head: <sha>` comment: re-review the new head, post a new comment, then
+remove and re-apply `review:approved`.
 
-The gate is implemented by `.github/workflows/review-gate.yml` and `scripts/ci/review-gate.sh`. Since 2026-11-16 (`#431`), it triggers on `pull_request` (because `pull_request_target` hit startup failures after a GitHub incident) while still checking out only the base commit so untrusted PR head code is never executed. The gate checks only GitHub metadata (PR title/body, milestone, labels, changed file paths, PR size, label event timestamp, review comment timestamp); it does not build or execute PR code. It publishes the required `Review gate` commit status to the PR head SHA. Branch protection should require that status context, not the job name of `.github/workflows/review-gate.yml`. When Flick has another maintainer or bot account that can perform real reviews, the repository can move from label-based review to native required approving reviews.
+### Gate Mechanics
 
-Operational notes for PR merges and races:
+- Implemented by `.github/workflows/review-gate.yml` and
+  `scripts/ci/review-gate.sh`.
+- Triggers on `pull_request` while checking out only the base commit so
+  untrusted PR head code is never built or executed.
+- Validates only GitHub metadata (title, body, milestone, labels, changed
+  paths, PR size, label event timestamp, review comment timestamp) and
+  publishes the required `Review gate` commit status to the PR head SHA.
+- Branch protection requires the `Review gate` status context, not the job
+  name. Once a second maintainer or bot account exists, the repo can switch to
+  native required reviews.
 
-- **Head SHA changes and stacked PRs:** Because `main` requires branches to be up to date (`strict`), rebasing or updating a branch changes the head SHA and invalidates earlier `Head: <sha>` comments. For stacked PRs (each targeting `main`), after squash-merging the lower PR, rebase the next PR with `git rebase --onto origin/main <old-base-tip>`, verify with `git range-diff`, post a new approving comment with the new head SHA, then remove and re-apply `review:approved` (wait 30+ seconds between remove and add or use REST `DELETE`/`POST` on `/issues/{n}/labels` so the unlabeled event does not race the new labeled run).
-- **Missing PR checks (`workflow_dispatch` caveat):** Checks triggered via `gh workflow run CI --ref <branch>` attach to the commit check-runs API, not the PR's `statusCheckRollup`, so branch protection stays blocked. Retrigger PR-context CI without changing the head SHA using `gh pr close <n> && gh pr reopen <n>`.
-- **Merging from a git worktree:** Omit `--delete-branch` with `gh pr merge --squash` when working inside a linked worktree (`main` is already checked out in the primary worktree; GitHub auto-deletes merged head branches remotely). Auto-merge is disabled in this repository, so `gh pr merge --auto` is rejected; wait for checks and merge directly.
-- **Labels that silently do not change:** `gh pr label` / `gh pr remove-label` sometimes do nothing (output that looks like `gh pr view` is the sign). Use REST `DELETE /repos/{owner}/{repo}/issues/{n}/labels/{label}`, wait 30+ seconds, then `POST /repos/{owner}/{repo}/issues/{n}/labels`, and verify the label set in the response.
-- **Reading a gate failure:** the job summary shows only script errors; the failing condition is in the Validate step log. Read it with `gh run view <run> --log | rg review-gate` to tell a real validation failure from a label/comment timing race.
-- **Stacked PR marked "merged" (#346):** a stacked PR whose base is a feature branch is marked merged by GitHub when its head commit is pushed into that base branch (the merge commit is the head SHA, and nothing reaches `main`). Check exact remote branch names with `git branch -r` before pushing to another branch.
-- **Manual gate bypass:** Never post a manual `Review gate` commit status without explicit user approval for that specific incident.
+### Operational Notes for PR Merges and Races
+
+- **Head SHA changes and stacked PRs:** Because `main` enforces strict
+  up-to-date branches, rebasing changes the head SHA and invalidates prior
+  `Head: <sha>` comments. For stacked PRs targeting `main`, after merging the
+  lower PR, rebase with `git rebase --onto origin/main <old-base-tip>`, verify
+  with `git range-diff`, post a new approving comment, then remove and re-apply
+  `review:approved` (wait 30+ seconds between remove and add, or use REST
+  `DELETE`/`POST` on `/issues/{n}/labels` to avoid label-event races).
+- **Missing PR checks (`workflow_dispatch` caveat):** Runs started with
+  `gh workflow run CI --ref <branch>` attach to commit check-runs rather than
+  the PR's `statusCheckRollup`. Retrigger PR-context CI without changing the
+  head SHA via `gh pr close <n> && gh pr reopen <n>`.
+- **Merging from a git worktree:** Omit `--delete-branch` when running
+  `gh pr merge --squash` in a linked worktree (`main` is checked out in the
+  primary worktree; GitHub auto-deletes remote head branches). Auto-merge is
+  disabled (`gh pr merge --auto` is rejected); wait for checks and merge
+  directly.
+- **Silent label no-ops:** `gh pr label` and `gh pr remove-label` occasionally
+  no-op (indicated by `gh pr view`-style output). Use REST
+  `DELETE /repos/{owner}/{repo}/issues/{n}/labels/{label}`, wait 30+ seconds,
+  then `POST /repos/{owner}/{repo}/issues/{n}/labels`, and verify the returned
+  label list.
+- **Reading gate failures:** The job summary shows only script errors. Inspect
+  the actual failing check with `gh run view <run> --log | rg review-gate`.
+- **Stacked PR auto-closed as "merged":** A PR targeting a feature branch is
+  marked merged by GitHub if its head commit is pushed directly into that base
+  branch, leaving nothing on `main`. Check remote branch names with
+  `git branch -r` before pushing.
+- **Manual gate bypass:** Never post a manual `Review gate` commit status
+  without explicit user approval for that specific incident.
 
 ## Work Notes
 
-Use `docs/work/active/<date>-<slug>.md` only for work that needs durable side-channel context (multi-step implementation, decision comparison, cross-service contract change, security/storage/env change, or verification evidence). When finished, move durable conclusions into `docs/architecture/` or `docs/runbook/`, move useful history to `docs/work/done/`, and delete disposable scratch from `docs/work/tmp/`.
+Use `docs/work/active/<date>-<slug>.md` only for tasks requiring durable
+side-channel context (multi-step implementation, decision comparisons,
+cross-service contract changes, security/storage/env changes, or verification
+evidence). When finished, move durable conclusions to `docs/architecture/` or
+`docs/runbook/`, archive useful history in `docs/work/done/`, and remove
+disposable scratch from `docs/work/tmp/`.
 
 ## Memory Tree Deferral
 
-Do not introduce a project-wide `memory/` tree. Durable project facts live in directory-local `AGENTS.md` files, `docs/architecture/`, and `docs/runbook/`, located through root `index.md`. A harness-local agent memory (for example Claude Code's auto-memory directory) keeps only facts about the agent harness itself, never project rules or decisions; move any project fact found there into the owning `AGENTS.md` or doc.
+Do not add a project-wide `memory/` tree. Durable project facts belong in
+`AGENTS.md`, `docs/architecture/`, and `docs/runbook/`, indexed from root
+`index.md`. Harness-local agent memory (such as Claude Code's auto-memory) may
+store only harness facts, never project rules; move any project fact found
+there into the owning repo doc.
 
 ## OKF v0.2 Format and Document Size Limits
 
-Agent-facing Markdown documents in this repository follow Open Knowledge Format (OKF) v0.2:
+Agent-facing Markdown documents follow Open Knowledge Format (OKF) v0.2:
 
-- Every governed document starts with a single YAML frontmatter block on line 1 with key order `type`, `title`, `description`, and optional `tags` and `status` (`draft`, `stable`, or `deprecated`).
-- Root `index.md` carries only `okf_version: "0.2"` in its frontmatter; subdirectory `index.md` files have no frontmatter. Every governed document is listed in its nearest ancestor `index.md` as `* [Title](relative/path.md) - Description`.
-- `log.md` files record dated history under `## YYYY-MM-DD` headings in reverse chronological order so `AGENTS.md` files stay free of dated changelogs.
+- Every governed document begins on line 1 with a YAML frontmatter block in key
+  order `type`, `title`, `description`, and optional `tags` and `status`
+  (`draft`, `stable`, or `deprecated`).
+- Root `index.md` carries only `okf_version: "0.2"`; subdirectory `index.md`
+  files have no frontmatter. Every governed document appears in its nearest
+  ancestor `index.md` as `* [Title](relative/path.md) - Description`.
+- `log.md` files record dated history under `## YYYY-MM-DD` headings in reverse
+  chronological order so `AGENTS.md` stays free of dated changelogs.
 
 ### Type Vocabulary
 
@@ -157,7 +228,8 @@ Agent-facing Markdown documents in this repository follow Open Knowledge Format 
 
 ### Exempt Paths
 
-The paths below are excluded from OKF frontmatter and `index.md` checks (`scripts/ci/agent-docs.sh` is the enforcement twin of this table):
+Excluded from OKF frontmatter and `index.md` checks (`scripts/ci/agent-docs.sh`
+is the enforcement twin of this table):
 
 | Path | Reason |
 | --- | --- |
@@ -169,7 +241,10 @@ The paths below are excluded from OKF frontmatter and `index.md` checks (`script
 
 ### Document Size Limits
 
-`scripts/ci/agent-docs.sh` (invoked from `scripts/ci/all.sh`) enforces the repository rows. The two `.agent-memory/` rows cover a git-excluded local directory that CI never sees; agents check them by hand when editing that directory. Never delete rules or rationale to fit a limit — split the document and link to the detail doc instead.
+`scripts/ci/agent-docs.sh` (run by `scripts/ci/all.sh`) enforces the repository
+rows. The two `.agent-memory/` rows cover a git-excluded local directory
+checked manually. Never delete rules or rationale to fit a limit; split the
+document and link to the detail doc instead.
 
 | Target | Limit | Reason |
 | --- | --- | --- |

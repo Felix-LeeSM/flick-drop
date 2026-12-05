@@ -7,30 +7,25 @@ tags: [agent-guide, go, usage]
 
 # `internal/usage/` Guide
 
-This package owns the `flick_api` `usage_counters` table: daily aggregate usage
-counters written inside the secrets and requests state-change transactions.
-There is no HTTP reader — the table is the durable record, inspected through
-ops-side DB access; the live scraped view is the Prometheus counters served on
-`/metrics` (`internal/telemetry`).
+Owns the `usage_counters` table in `flick_api`: daily aggregate usage counters
+written inside secrets and requests state-change transactions. There is no HTTP
+reader; ops queries the table directly for durable totals, while live metrics
+are served on `/metrics` (`internal/telemetry`).
 
-Boundary:
+## Boundary
 
-- `usage.Increment` (`usage.go`) is the only writer of `usage_counters`. The
-  `internal/secrets` and `internal/requests` stores call it inside the same
-  transaction as the state change the counter describes, passing their
-  `*sql.Tx` as the `Counter` handle — the increment must commit or roll back
-  with the row it describes, never drift to its own transaction
-  (see `internal/db/storage_usage.go` for the same pattern).
-- Table schema is created idempotently in `internal/db/migrations.go`
-  (`MigrateAPI`), like every other table.
+- `internal/usage/usage.go:Increment` is the sole writer of `usage_counters`. `internal/secrets`
+  and `internal/requests` call it inside their state-change transactions,
+  passing `*sql.Tx` as the `Counter` handle so counter updates commit or roll
+  back with the row they describe (matching `internal/db/storage_usage.go`).
+- Schema creation lives in `internal/db/migrations.go:MigrateAPI`.
 
-Rules:
+## Rules
 
-- Counter rows carry counts only: no secret or request IDs, no IPs, no user
-  agents, no content metadata. A new metric must not add an identifier.
-- Deletion and cancellation are not subtracted from counters; they record
-  committed usage events. Current inventory is the live `secrets` and
-  `requests` rows, not `usage_counters`.
-- `usage` must not import `internal/secrets` or `internal/requests` (they
-  import `usage`); shared vocabulary such as the 'text'/'file' kind strings is
-  pinned by a comment at `usage.go` `secretKindFile`.
+- Store counts only: never add secret or request IDs, IPs, user agents, or
+  content metadata to counter rows.
+- Never decrement counters on deletion or cancellation; they record committed
+  usage events, whereas live inventory comes from `secrets` and `requests`.
+- Never import `internal/secrets` or `internal/requests` from `internal/usage`
+  (dependency flows the other way). Shared kind strings (`'text'`, `'file'`)
+  are pinned by a comment at `internal/usage/usage.go:secretKindFile`.

@@ -34,11 +34,11 @@ Related contracts:
 
 | State | Location | Volume | Recreatable? |
 | --- | --- | --- | --- |
-| API database | `flick_api` on `Service/postgres` | `postgres-data` (2Gi) | No — source of truth for secrets, requests, reconciliation claims, and the outbox |
-| Worker database | `flick_worker` on `Service/postgres` | `postgres-data` (2Gi) | No — job receipts, attempts, dead letters (idempotency state) |
-| JetStream store | `/data/jetstream` in `StatefulSet/nats` | `nats-data` (1Gi) | Partly — see [JetStream](#jetstream) |
-| Rate-limit buckets, live-transfer rooms | `Deployment/valkey` memory | none | Yes — see [Valkey](#valkey) |
-| Large ciphertext | One S3-compatible bucket per name in `FLICK_STORAGE_BACKENDS` (`FLICK_STORAGE_<NAME>_BUCKET`) | n/a (object storage) | No — but holds only browser-encrypted bytes |
+| API database | `flick_api` on `Service/postgres` | `postgres-data` (2Gi) | No (source of truth for secrets, requests, reconciliation claims, and outbox) |
+| Worker database | `flick_worker` on `Service/postgres` | `postgres-data` (2Gi) | No (job receipts, attempts, dead letters) |
+| JetStream store | `/data/jetstream` in `StatefulSet/nats` | `nats-data` (1Gi) | Partly (see [JetStream](#jetstream)) |
+| Rate-limit buckets, live-transfer rooms | `Deployment/valkey` memory | none | Yes (see [Valkey](#valkey)) |
+| Large ciphertext | One S3-compatible bucket per name in `FLICK_STORAGE_BACKENDS` (`FLICK_STORAGE_<NAME>_BUCKET`) | n/a (object storage) | No (holds browser-encrypted bytes only) |
 
 `deploy/base/pvc.yaml` declares only `postgres-data` and `nats-data`.
 `flick-api` and `flick-worker` own no volume.
@@ -112,7 +112,7 @@ and `managed/requests/` in the bucket and enqueues a delete for each object that
 no live database row protects (`protectObjectTx` in
 `internal/secrets/reconciliation.go`, `reconcileBackend` in
 `internal/requests/cleanup.go`; contract in
-[storage model](../architecture/storage-model.md#m8-management-retention-and-late-upload-reconciliation)).
+[storage model](../architecture/storage-model.md#management-retention-and-late-upload-reconciliation)).
 
 While `flick_api` is empty or half restored, every live bucket object looks
 like an orphan. A single reconciliation tick would then queue deletes for the

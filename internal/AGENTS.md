@@ -7,53 +7,63 @@ tags: [agent-guide, go, internal]
 
 # `internal/` Guide
 
-These packages are code boundaries, not service boundaries.
+Packages under `internal/` are code boundaries, not service boundaries.
 
-- `config`: environment parsing and validation.
-- `db`: PostgreSQL connection setup (`db.OpenPostgres`), migrations, transaction helpers.
-- `httpapi`: HTTP routing, handlers, request/response mapping.
-- `secrets`: secret lifecycle domain logic.
+## Package Map
+
+- `config`: Environment parsing and validation.
+- `db`: PostgreSQL connection setup (`db.OpenPostgres`), migrations, and
+  transaction helpers.
+- `httpapi`: HTTP routing, handlers, and request/response mapping.
+- `secrets`: Secret lifecycle domain logic.
 - `requests`: API-owned request lifecycle, envelope validation, immutable large
-  uploads, and request object reconciliation in `internal/requests/store.go`,
-  `validation.go`, `large.go`, and `cleanup.go`.
-- `storage`: S3-compatible object storage for large payloads; `internal/storage/registry.go:Registry` holds the operator-named backends from `FLICK_STORAGE_BACKENDS` (for example `oci`, `r2`, or `minio`) and places new objects among them (inline ciphertext rows live in `internal/secrets`).
-- `piperelay`: the live relay coordinator behind "Live transfer" (`/api/pipe/*`): waiting rooms in non-persistent Valkey (`internal/piperelay/room.go`), ciphertext streamed replica-to-replica over HTTP and never persisted (`internal/piperelay/stream.go`, `internal/piperelay/coordinator.go:Coordinator`).
+  uploads, and request object reconciliation (`internal/requests/store.go`,
+  `internal/requests/validation.go`, `internal/requests/large.go`,
+  `internal/requests/cleanup.go`).
+- `storage`: S3-compatible object storage for large payloads.
+  `internal/storage/registry.go:Registry` manages operator-named backends from
+  `FLICK_STORAGE_BACKENDS` (such as `oci`, `r2`, or `minio`) and places new
+  objects among them (inline ciphertext rows live in `internal/secrets`).
+- `piperelay`: Live transfer (`/api/pipe/*`) coordinator using non-persistent
+  Valkey waiting rooms (`internal/piperelay/room.go`) and replica-to-replica
+  HTTP ciphertext streaming (`internal/piperelay/stream.go`,
+  `internal/piperelay/coordinator.go:Coordinator`) with no persistence.
 - `events`: NATS JetStream publishing and consuming contracts.
-- `worker`: worker job execution and retry/idempotency logic.
-- `clientcrypto`: client-side encryption for non-browser clients; the Go mirror of `web/src/lib/crypto/`.
-- `usage`: daily aggregate usage counters in the `flick_api` `usage_counters` table, written inside secrets and requests state-change transactions (`internal/usage/usage.go:Increment`).
-- `flickcli`: the `flick` command-line client's API calls, share links, and send/open flows.
-- `telemetry`: structured logging (`log/slog`), Prometheus metrics (counters/gauges served on `/metrics`, guarded by `FLICK_METRICS_TOKEN` bearer auth), and OpenTelemetry tracing (`internal/telemetry/tracing.go:SetupTracing`, on only when `FLICK_OTLP_ENDPOINT` is set).
+- `worker`: Worker job execution, retry, and idempotency logic.
+- `clientcrypto`: Client-side encryption for non-browser clients, mirroring
+  `web/src/lib/crypto/`.
+- `usage`: Daily aggregate usage counters in `flick_api`'s `usage_counters`
+  table, written inside secrets and requests state-change transactions
+  (`internal/usage/usage.go:Increment`).
+- `flickcli`: `flick` CLI API calls, share links, and send/open flows.
+- `telemetry`: Structured logging (`log/slog`), Prometheus metrics (`/metrics`,
+  guarded by `FLICK_METRICS_TOKEN`), and OpenTelemetry tracing
+  (`internal/telemetry/tracing.go:SetupTracing`, active only when
+  `FLICK_OTLP_ENDPOINT` is set).
 
-Service ownership rules:
+## Service Ownership Rules
 
 - `flick-api` owns the `flick_api` PostgreSQL database.
 - `flick-worker` owns the `flick_worker` PostgreSQL database.
-- The worker must call internal API endpoints for mutations that belong to
-  the `flick_api` database.
-- Cross-service actions must be idempotent. Replaying a job after partial
-  success must be safe.
+- `flick-worker` must call internal API endpoints for any mutation belonging to
+  `flick_api`.
+- Cross-service actions must be idempotent so replaying a job after partial
+  success is safe.
 
-Directory principles:
+## Directory and Architecture Principles
 
-- Keep `internal/` one level deep by default. Add nested directories only when a
-  package has multiple stable subdomains and add a local `AGENTS.md` with the
-  new boundary.
-- Do not create `internal/common`, `internal/utils`, or `internal/shared`.
-  Choose a package name that states the owned behavior.
-- Package names should match durable concepts from `docs/architecture/*`, not
-  temporary implementation tactics.
-- A package may expose interfaces for dependencies it owns, but it must not use
-  interfaces to blur data ownership across API and worker.
-
-Architecture principles:
-
-- Data ownership is stricter than package sharing. Do not add a shared writer
-  path because it is convenient.
-- API to worker reliability should use the outbox plus NATS JetStream, with
-  small ID-based messages.
-- NATS payloads carry IDs and safe metadata only. Keep ciphertext in Postgres
-  rows or object storage.
+- Keep `internal/` one level deep by default. Add nested directories only for
+  stable subdomains and add a local `AGENTS.md` defining the boundary.
+- Never create `internal/common`, `internal/utils`, or `internal/shared`; name
+  packages after the owned behavior and durable concepts from
+  `docs/architecture/*`, not temporary implementation tactics.
+- A package may expose interfaces for dependencies it owns, but must not use
+  interfaces to blur data ownership between API and worker. Data ownership is
+  stricter than package sharing: do not add shared writer paths for
+  convenience.
+- Use the transactional outbox plus NATS JetStream with small ID-based messages
+  for API-to-worker reliability. NATS payloads carry IDs and safe metadata
+  only; keep ciphertext in Postgres rows or object storage.
 - Prefer direct, readable domain flows over helper indirection in security,
   storage, cleanup, and consume paths.
 - Treat `internal/` packages as implementation modules behind documented
