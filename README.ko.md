@@ -72,6 +72,7 @@ export FLICK_SERVER=flick.makana.cc   # 스킴 없이 쓰면 https:// 로 접속
 # 비밀번호 없이 보내기 (키가 #key=... 에 포함됨)
 flick send "sk-live-example"
 kubectl get secret db -o jsonpath='{.data.password}' | base64 -d | flick send
+printf '%s' "$TOKEN" | flick send   # 파이프 텍스트는 바이트 그대로 보내요. echo는 줄바꿈을 붙여요
 
 # 비밀번호 설정 또는 파일 보내기
 flick send -passphrase -ttl 24h "the database password"

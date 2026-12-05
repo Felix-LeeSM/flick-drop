@@ -122,6 +122,11 @@ Encryption, HTTP calls, and share-link handling belong in
 - Under `-reveal` piped text is byte-exact — no trailing newline is added
   unless stdout is a terminal. A credential prints as `Label: value` lines
   with one trailing newline (`internal/flickcli/credential.go:RevealText`).
+- Text piped into `flick send`, `flick send -live`, and `flick submit` is
+  sent byte-exact, trailing newlines included (`cmd/flick/main.go:readText`),
+  so a `-reveal` round trip returns the same bytes. Empty or whitespace-only
+  stdin is refused, matching the emptiness check in
+  `web/src/lib/components/CreateSecretPage.svelte` (`plaintext.trim()`).
 - `flick send -credential <path|->` sends a structured credential as JSON
   validated against `contracts/credential-payload.schema.json`
   (`internal/flickcli/credential.go:ParseCredentialInput`); an invalid payload

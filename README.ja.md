@@ -72,6 +72,7 @@ export FLICK_SERVER=flick.makana.cc   # スキームを省くと https:// で接
 # パスワードなしで送信（鍵は #key=... に含まれる）
 flick send "sk-live-example"
 kubectl get secret db -o jsonpath='{.data.password}' | base64 -d | flick send
+printf '%s' "$TOKEN" | flick send   # パイプのテキストはバイト単位でそのまま送信。echoは改行を付けます
 
 # パスワード保護やファイル送信
 flick send -passphrase -ttl 24h "the database password"

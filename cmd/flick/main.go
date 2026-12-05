@@ -79,6 +79,10 @@ Pass -reveal to print the payload itself instead: text byte-exact, a
 credential as label-colon-value lines. To pipe text into a file, say
   flick open -reveal <link> > secret.txt
 
+Piped text is sent byte-exact, trailing newlines included. echo adds one;
+echo -n does not:
+  echo -n "$TOKEN" | flick send
+
 Text that begins with a dash needs "--" first, or it is read as a flag:
   flick send -- -----BEGIN...
 
@@ -761,12 +765,10 @@ func readText(args []string, limit int64) (string, error) {
 	if limit > 0 && int64(len(piped)) > limit {
 		return "", fmt.Errorf("text is too large (%d bytes; inline limit is %d bytes): send as a file with -file instead", len(piped), limit)
 	}
-	text := strings.TrimRight(string(piped), "\r\n")
-	if text == "" {
+	text := string(piped)
+	// Byte-exact like the receive side; blank input is refused like the web's emptiness check.
+	if strings.TrimSpace(text) == "" {
 		return "", errors.New("stdin was empty")
-	}
-	if limit > 0 && int64(len(text)) > limit {
-		return "", fmt.Errorf("text is too large (%d bytes; inline limit is %d bytes): send as a file with -file instead", len(text), limit)
 	}
 	return text, nil
 }
