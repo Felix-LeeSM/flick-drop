@@ -350,6 +350,28 @@ func TestSendRefusesAnUnreadableFileBeforeAnyRequest(t *testing.T) {
 	}
 }
 
+func TestSendWithoutATerminalForThePassphraseMakesNoRequest(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unexpected", http.StatusTeapot)
+	}))
+	defer server.Close()
+	t.Setenv("FLICK_PASSPHRASE", "restored after the test")
+	os.Unsetenv("FLICK_PASSPHRASE")
+
+	withStdin(t, "piped payload", func() {
+		err := runSend(context.Background(), []string{"-server", server.URL, "-passphrase"})
+		if err == nil || !strings.Contains(err.Error(), "FLICK_PASSPHRASE") {
+			t.Errorf("runSend = %v, want an error naming FLICK_PASSPHRASE", err)
+		}
+	})
+	if got := requests.Load(); got != 0 {
+		t.Errorf("server saw %d requests, want 0 before the passphrase is resolved", got)
+	}
+}
+
 func TestFileNameOfKeepsOnlyTheBaseName(t *testing.T) {
 	withTimeout(t, 30*time.Second)
 	for input, want := range map[string]string{

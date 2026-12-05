@@ -250,6 +250,12 @@ func runSend(ctx context.Context, args []string) error {
 			}
 		}
 	default:
+		if wantPassphrase {
+			// Before Config, so a missing terminal fails before any request.
+			if opts.Passphrase, err = readNewPassphrase(); err != nil {
+				return err
+			}
+		}
 		// Fetched only here so a refused -file - or credential input makes no request.
 		limits := client.Config(ctx)
 		text, err := readText(flags.Args(), limits.PayloadInlineMaxBytes)
@@ -259,7 +265,7 @@ func runSend(ctx context.Context, args []string) error {
 		opts.Text = text
 	}
 
-	if wantPassphrase {
+	if wantPassphrase && opts.Passphrase == "" {
 		passphrase, err := readNewPassphrase()
 		if err != nil {
 			return err
