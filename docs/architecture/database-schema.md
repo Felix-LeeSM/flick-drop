@@ -23,17 +23,21 @@ flick_worker database
   owner service: flick-worker
 ```
 
-`flick-worker` never mutates `flick_api` directly; it calls internal API
-endpoints for API-owned mutations. Legacy SQLite deployments migrate once via
-[postgres-cutover.md](../runbook/postgres-cutover.md) (`flick-api migrate`,
-`flick-worker migrate`, then `scripts/ops/migrate-sqlite-to-postgres.sh`).
-Migrations intentionally carry no SQLite-era repair passes.
+The worker must not mutate the `flick_api` database directly. It calls internal
+API endpoints for API-owned mutations.
 
-## `flick_api` Database
+M15 moved both stores onto Postgres: `flick_worker` in PR 2 (issue #421) and
+`flick_api` plus the `modernc.org/sqlite` removal in PR 3 (issue #422). An
+existing self-hosted deployment reaches this schema through the SQLite
+cutover runbook (`docs/runbook/postgres-cutover.md`, issue #425): `flick-api
+migrate` and `flick-worker migrate` create the empty schema, then
+`scripts/ops/migrate-sqlite-to-postgres.sh` loads a current-release database.
+The migration code intentionally carries no SQLite-era repair passes.
 
-`MigrateAPI` (`internal/db/migrations.go`) creates every table below
-idempotently on each API start while holding a session-level
-`pg_advisory_lock`.
+## `flick_api` database
+
+`MigrateAPI` (`internal/db/migrations.go`) creates every table below on each
+API start, idempotently, holding one session-level `pg_advisory_lock`.
 
 ```sql
 create table secrets (
@@ -136,27 +140,37 @@ create table usage_counters (
 );
 ```
 
-### Column Notes
+`usage_counters` (`internal/usage`) records committed usage events as daily
+aggregate counts, so usage history survives the hard deletion that expiry and
+reclamation apply to `secrets` and `requests` rows. The secrets and requests
+stores increment one row per event inside the same transaction as the state
+change it describes (`internal/usage.Increment` upserts `count`); deletion and
+cancellation are never subtracted. Rows carry counts only — no IDs, IPs, user
+agents, or content metadata — and are never purged, which keeps the table at
+one row per UTC day per metric. There is no HTTP reader: the table is the
+durable record, inspected through ops-side DB access, while the live scraped
+view rides the Prometheus counters (`flick_secret_created_total`,
+`flick_request_submitted_total`, …) served on `/metrics`.
 
-- **`usage_counters` (`internal/usage`):** Records committed usage events as
-  daily aggregate counts inside the state-change transaction (`usage.Increment`)
-  so totals survive hard deletion of `secrets` and `requests`. Deletions and
-  cancellations are never subtracted. Rows hold counts only (no IDs, IPs, user
-  agents, or metadata) and are never purged. There is no HTTP reader; ops
-  queries the table directly, while `/metrics` serves live Prometheus counters.
-- **Age payloads and Model A fields:** Bodies (`secret_payloads.ciphertext` or
-  object-storage files), `encrypted_filename`, and `wrapped_identity` are age
-  files ([age format v1](../../contracts/age-format-v1.md); the latter two are
-  base64-encoded). `size_bytes` is the exact body age file length.
-  `wrapped_identity`, `access_kdf_params_json`, and `access_proof_hash` are set
-  together for Model A and all `NULL` for Model B (enforced by CHECK). The
-  access proof cannot decrypt the payload.
+Bodies (`secret_payloads.ciphertext` or the bucket object), `encrypted_filename`,
+and `wrapped_identity` are age files ([age format v1](../../contracts/age-format-v1.md));
+the last two are stored base64. `size_bytes` is the exact body age file length.
+`wrapped_identity` is the Model A identity wrapped by an age scrypt passphrase
+file; only the verified open returns it. Model B rows leave it, the access KDF,
+and the proof hash NULL, which the table CHECK enforces.
 
-## Request Schema
+`access_kdf_params_json` stores separate browser-side derivation parameters for
+the one-time open proof. `access_proof_hash` stores a server-side hash of that
+proof. The proof is not an encryption key and cannot directly decrypt the
+payload.
 
-[Request links](request-links.md) use separate API-owned tables created
-idempotently by `internal/db/requests.go:requestsTableSchema` and
-`normalizeRequestsSchema` (called from `MigrateAPI`):
+## Request schema
+
+M9 [request links](request-links.md) use separate API-owned metadata and inline/object storage.
+`internal/db/requests.go:requestsTableSchema` and
+`internal/db/requests.go:normalizeRequestsSchema`, both run by
+`internal/db/migrations.go:MigrateAPI`, create the following tables and indexes
+idempotently, without changing existing send secrets or worker tables:
 
 ```sql
 create table requests (
@@ -202,27 +216,32 @@ create table request_payloads (
 );
 ```
 
-Key invariants:
+Timestamps are native `timestamptz` columns compared with `$n` parameter
+values, so the SQLite-era fixed-width text format and `julianday` arithmetic
+have no equivalent here. Only SHA-256 token hashes are stored. The immutable
+submission hash covers canonical envelope, kind, size, and ciphertext;
+duplicate attempts cannot overwrite content or extend the deadline. For object
+reservations the hash covers the expected ciphertext SHA-256 instead of inline
+ciphertext. An expired/abandoned reservation atomically advances generation;
+ending generation 16 stores internal state `unavailable`, exposed as HTTP 404
+for both capabilities. A cancelled pending reservation clears its attempt
+hashes; only accepted receipts survive open/revoke. Open/revoke clear payloads,
+envelope, encrypted_note, kind, and size in the same transaction.
+`encrypted_note` holds optional canonical base64 of an age-encrypted requester
+memo whose decryption identity stays solely in the submission URL fragment.
+An opened object-store request keeps `final_key` and records `consumed_at`
+while its body streams; the API clears the key when the stream ends, and the
+purge and reconciliation leave the row and object alone for 35 minutes after
+`consumed_at` in case that step never runs.
+Public key, token hashes, minimal owner state, and attempt receipt expire at
+the original deadline; the API reaper purges them even after early consumption
+or cancellation. The worker never reads or writes request tables.
 
-- Only SHA-256 token hashes are stored. `attempt_body_hash` covers canonical
-  envelope, kind, size, and ciphertext (or expected `ciphertext_sha256` for
-  object reservations), preventing overwrites or deadline extensions.
-- Expired or abandoned reservations advance `generation` atomically; ending
-  generation 16 moves the row to internal state `unavailable` (exposed as HTTP
-  `404` for both capabilities).
-- Cancelled pending reservations clear attempt hashes; only accepted receipts
-  survive open or revoke. Open and revoke clear payloads, `envelope_json`,
-  `encrypted_note`, `kind`, and `size_bytes` transactionally.
-- `encrypted_note` holds optional base64 age ciphertext for the requester memo,
-  whose decryption key lives only in the submission URL fragment.
-- Opened object-backed requests retain `final_key` and `consumed_at` while
-  streaming; the API clears `final_key` when streaming ends, and purge/reconcile
-  protect the row and object for 35 minutes after `consumed_at` if that step
-  never runs.
-- Owner metadata and attempt receipts expire at `expires_at` and are purged by
-  the API reaper. `flick-worker` never accesses request tables.
+`normalizeRequestsSchema` adds the indexes, which cover expiry, pending
+reservation deadlines, and unique non-null staging/final keys.
 
-Request reconciliation uses independent per-backend tables:
+Request reconciliation has independent API-owned progress, never shared with
+sender-secret cursors or claims:
 
 ```sql
 create table request_reconciliation_cursor_v2 (
@@ -231,7 +250,6 @@ create table request_reconciliation_cursor_v2 (
   continuation_token text not null default '',
   generation integer not null default 0
 );
-
 create table request_reconciliation_pending_v2 (
   backend text not null,
   object_key text not null,
@@ -240,36 +258,55 @@ create table request_reconciliation_pending_v2 (
 );
 ```
 
-`internal/requests/cleanup.go` inserts each configured backend's cursor row on
-its first pass (`on conflict do nothing`), so adding a backend requires no
-migration. Worker terminal acks delete only the matching backend/key/job-ID
-claim.
+No cursor row is seeded by migration: `internal/requests/cleanup.go` inserts a
+configured backend's cursor row (`on conflict do nothing`) on that backend's
+first reconciliation pass, so adding a name to `FLICK_STORAGE_BACKENDS` needs no
+schema change. `internal/requests/cleanup.go` scans each backend
+separately and commits that backend's cursor generation, claims, and outbox
+rows together. A worker terminal ACK removes only the matching
+backend/key/job-ID claim, so later PUTs can receive a new cleanup job after
+metadata is gone.
 
-### Object Backend Names
+### Object backend names
 
-Named CHECK constraints (`secrets_storage_backend_name`,
+The `storage_backend` and cursor `backend` checks accept any configured backend
+name (`storage.ValidBackendName`, `^[a-z][a-z0-9]{0,15}$`) rather than a fixed
+list, so operators add backends through `FLICK_STORAGE_BACKENDS` without a
+migration. The checks are named (`secrets_storage_backend_name`,
 `requests_storage_backend_name`, `requests_uploading_object`,
 `requests_submitted_object_keys`,
 `object_reconciliation_cursor_v2_backend_name`,
-`request_reconciliation_cursor_v2_backend_name`) accept any
-`storage.ValidBackendName` (`^[a-z][a-z0-9]{0,15}$`).
+`request_reconciliation_cursor_v2_backend_name`) so later migrations can
+address them directly.
 
-After `normalizeRequestsSchema`, `MigrateAPI` runs
+Databases created before `FLICK_STORAGE_BACKENDS` enumerated the fixed
+identifiers `s3_object` and `r2_object` in unnamed checks. After
+`normalizeRequestsSchema`, `MigrateAPI` runs
 `internal/db/storage_backends.go:retireLegacyStorageBackendChecks`:
 
-1. Fails startup if any `secrets` or `requests` row or unpublished
-   `outbox_events` delete job still references legacy `s3_object`/`r2_object`
-   or omits `backend`, directing operators to
-   [storage-backend-rename.md](../runbook/storage-backend-rename.md) and
-   `docs/runbook/storage-backend-rename.sql`.
-2. Otherwise, in one transaction, clears legacy cursor and pending-claim rows,
-   drops unnamed checks mentioning `s3_object`, and adds any missing named
-   checks. Fresh or upgraded databases pass through as a no-op.
+1. It refuses to migrate, and the API fails startup, while any `secrets` or
+   `requests` row or unpublished `outbox_events` delete job still names
+   `s3_object` or `r2_object`, or an unpublished `delete_oci_object` job has no
+   `backend`. The error points to the
+   [storage backend rename runbook](../runbook/storage-backend-rename.md),
+   which renames them to configured backend names
+   (`docs/runbook/storage-backend-rename.sql`).
+2. Otherwise, in one transaction, it deletes legacy cursor rows (scan positions
+   only; the reconciler reseeds them under the new names) and legacy
+   `*_reconciliation_pending_v2` claims, drops every check whose definition
+   still mentions `s3_object`, and adds the named checks that are missing. A
+   claim is removed only by an acknowledgement matching its backend, so a
+   renamed claim could block reconciliation of its key forever; a dropped one
+   lets the next pass re-find a surviving orphan under its new name, while a
+   key any live row holds stays protected.
 
-## `flick_worker` Database
+A fresh or already-upgraded database passes through as a no-op.
 
-`MigrateWorker` (`internal/db/migrations_worker.go`) creates these tables
-idempotently under its own session-level `pg_advisory_lock`:
+## `flick_worker` database
+
+`MigrateWorker` (`internal/db/migrations_worker.go`) creates every table below,
+idempotently, holding one session-level `pg_advisory_lock` distinct from the
+API migration's key.
 
 ```sql
 create table job_receipts (
@@ -308,59 +345,83 @@ create table dead_letters (
 );
 ```
 
-`job_receipts.updated_at` anchors the 1-minute processing lease. Interrupted
-attempts store `result = 'failed'` with `error IS NULL` and do not count toward
-the 3-failure dead-letter budget. The final failure, `state = 'dead'`, and
-`dead_letters` row commit atomically. Dead-lettered `delete_oci_object` rows
-omit `object_key` from `payload_json` and error text ([event contract](event-contract.md)).
+`job_receipts.updated_at` also starts the one-minute processing lease.
+`job_attempts` rows with `result = 'failed'` and `error IS NULL` record an
+interrupted attempt whose outcome is unknown, not a handler failure. The worker
+counts only failed attempts with a non-NULL error toward its three-failure limit.
+The final failed attempt, `job_receipts.state = 'dead'`, and `dead_letters` row
+are committed atomically. Recovery also honors failed attempts already stored
+by earlier workers, without a schema migration. A dead-lettered
+`delete_oci_object` stores its payload without `object_key`, and worker error
+text names the job ID, reason, and backend instead of the key.
+See [event contract](event-contract.md) for recovery and acknowledgement rules.
 
-## PostgreSQL Dialect Rules
+## PostgreSQL Dialect
 
-- **Advisory-locked DDL:** `MigrateAPI` and `MigrateWorker` take distinct
-  session-level `pg_advisory_lock` keys before DDL so concurrent replica boots
-  never race `pg_type`.
-- **Insert identity:** Use `INSERT ... RETURNING id`; never `LastInsertId`
-  (`internal/worker/store.go:ReceiptStore.Start`).
-- **Atomic lease claims:** `internal/worker/store.go:Start` uses a single
-  conditional upsert (`INSERT ... ON CONFLICT (job_id) DO UPDATE ... WHERE`)
-  checking kind, non-terminal state, expired lease, and failure budget. Under
-  `READ COMMITTED`, PostgreSQL re-evaluates `WHERE` after row-lock waits so
-  concurrent claims cannot pass on stale snapshots.
-- **Multi-replica batch claims:** Use `FOR UPDATE SKIP LOCKED` in
-  `internal/events/outbox.go:ClaimDueTx`,
-  `internal/secrets/reaper.go:claimReclaimableSQL`, and
-  `internal/requests/cleanup.go:PurgeExpiredTx`.
-- **Transactional outbox publish:** `internal/events/publisher.go:PublishDue`
-  holds `SKIP LOCKED` row locks across the NATS publish and commits the
-  published marks in one transaction.
-- **Native types and expressions:** Compare timestamps as native `timestamptz`
-  with `$n` parameters; use `CASE WHEN ... THEN 1 ELSE 0 END` instead of
-  boolean addition (`internal/db/storage_usage.go:StorageObjectBytes`).
-- **Atomic lockout counting:** `internal/secrets/store.go:recordFailedAccessTx`
-  uses `UPDATE ... SET failed_access_count = failed_access_count + 1 ... RETURNING`
-  so concurrent attempts cannot double-lockout.
-- **Connection pool defaults:** `internal/db/postgres.go:PostgresMaxOpenConns`
-  sets explicit pool bounds (`MaxOpenConns: 8`, `MaxIdleConns: 4`,
-  `ConnMaxLifetime: 30m`). Vacuum and maintenance tuning live in
-  [postgres-maintenance.md](../runbook/postgres-maintenance.md).
+The M15 port (issues #421, #422) fixes these rules for every store:
 
-## Management Metadata
+- `MigrateAPI` and `MigrateWorker` take a session-level `pg_advisory_lock`
+  before running DDL, so concurrent replica boot cannot race `pg_type`
+  catalog updates. The two services use different lock keys.
+- Insert identity uses `INSERT ... RETURNING id`; `LastInsertId` is never
+  used (`internal/worker/store.go:ReceiptStore.Start`).
+- Worker job-lease acquisition is one conditional upsert
+  (`internal/worker/store.go:Start`): `INSERT ... ON CONFLICT (job_id) DO
+  UPDATE ... WHERE` that matches kind, excludes terminal states, requires an
+  expired lease, and counts the failure budget — refused claims re-read the
+  row to classify (`succeeded`/`dead`/live-lease/over-budget). Under
+  `READ COMMITTED` Postgres re-evaluates the `WHERE` after row-lock waits, so
+  concurrent starts can never both pass a stale snapshot check.
+- Multi-replica claims use `FOR UPDATE SKIP LOCKED`: the outbox publisher
+  (`internal/events/outbox.go:ClaimDueTx`), the secret reaper
+  (`internal/secrets/reaper.go:claimReclaimableSQL`), and the request purge
+  (`internal/requests/cleanup.go:PurgeExpiredTx`).
+- The outbox publish batch is one transaction: `ClaimDueTx` takes SKIP LOCKED
+  row locks, the NATS publish happens while the locks are held, and the marks
+  commit atomically (`internal/events/publisher.go:PublishDue`).
+- Timestamps compare natively as `timestamptz`; the SQLite fixed-width text
+  RFC3339 comparisons and `julianday` arithmetic do not survive the port.
+- Boolean arithmetic like `((a is not null) + (b is not null))` becomes
+  `CASE WHEN ... THEN 1 ELSE 0 END` (`internal/db/storage_usage.go:StorageObjectBytes`).
+- Failed-access counting uses
+  `UPDATE ... SET failed_access_count = failed_access_count + 1 ... RETURNING`
+  so concurrent attempts cannot double-lockout or double-count
+  (`internal/secrets/store.go:recordFailedAccessTx`).
+- Every service pool sets the same explicit `MaxOpenConns`/`MaxIdleConns`/
+  `ConnMaxLifetime` (`internal/db/postgres.go:PostgresMaxOpenConns`, 8/4/30m);
+  the SQLite `SetMaxOpenConns(1)` single-writer limit is gone.
 
-- `secret_management` has no cascading foreign key so payload reclamation does
-  not erase terminal outcomes (`locked`, `cancelled`, `unavailable`) before
-  `expires_at`. `token_hash` is a 32-byte SHA-256 `bytea` digest; raw tokens
-  are never stored.
-- `internal/secrets/store.go` writes `locked` on lockout; the reaper writes
-  `unavailable` on orphan reclaim. A successful open deletes `secrets`, its
-  inline payload, and `secret_management` atomically without writing `opened`
-  (the CHECK still permits `opened` for rows imported from legacy SQLite
-  cutovers).
-- Object-backed opens insert `secret_open_grace` (`object_key`, `grace_until =
-  open_time + 35 minutes`), protecting the streaming object until the reaper
-  sweeps expired grace rows.
-- Cancellation commits `cancelled`, removes the live secret and inline payload,
-  and enqueues any object-delete outbox job in one transaction. Public
-  management reads enforce `expires_at` even when cleanup lags.
-- `object_reconciliation_cursor_v2` and `object_reconciliation_pending_v2` hold
-  no foreign keys to delivery or management rows, allowing late-object cleanup
-  to outlive metadata expiry without leaving tombstones.
+Vacuum and connection-policy tuning belong in the operations runbook because
+they affect disk usage and residual ciphertext retention.
+
+## M8 Management Metadata
+
+`secret_management` has no cascading foreign key: orphan/payload reclamation
+must not erase an authenticated outcome before the original expiry. SHA-256
+hashes are 32-byte `bytea` values; raw management tokens are never persisted.
+Expiry compares native `timestamptz` values. Existing secrets receive no
+retroactive credential.
+
+`internal/secrets/store.go` records `locked` with the lockout transition; the
+reaper records orphan `unavailable` before deleting its secret row. A
+successful open deletes the `secrets` row (payload by cascade) and the
+`secret_management` row in the open transaction and writes no outcome; the
+CHECK still admits the retired `opened` value so rows carried over from a
+SQLite cutover database stay valid without a repair pass. For an
+object-storage body (any `storage_backend` other than `sqlite_blob`) the open transaction inserts `secret_open_grace`
+(`object_key`, `grace_until` = open time + 35 minutes);
+`internal/secrets/reconciliation.go` protects that key until `grace_until`,
+and the reaper sweep deletes expired grace rows. Bounded reaper sweeps purge
+expired management rows and their consumed (locked) secret metadata, without
+changing locked-row retention. Public management reads enforce
+the deadline even while cleanup is delayed. Cancellation deletes its live row and inline payload after committing the
+`cancelled` outcome and required object-delete outbox record in the same
+transaction. `object_reconciliation_cursor_v2` has one row per configured backend name,
+inserted by `internal/secrets/reconciliation.go` on that backend's first
+reconciliation pass; each row's generation fences concurrent listing
+results for that bucket, and its continuation token advances only with the
+page's outbox jobs (`internal/secrets/reconciliation.go`).
+`object_reconciliation_pending_v2` permits one outstanding job per backend and
+object key. A terminal worker acknowledgement deletes only the matching
+backend/key/job-ID triple. These tables have no foreign key to delivery or management rows,
+so late-object cleanup survives their expiry; completed claims leave no tombstone.

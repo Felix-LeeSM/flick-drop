@@ -13,7 +13,6 @@
 # Work Note
 
 * [2026-11-12 i18n Glossary and Decisions](work/active/2026-11-12-i18n-glossary.md) - English, Korean, and Japanese UI terminology, English-skeleton style, and user-perspective wording decisions for Flick localization.
-* [2026-11-15 Live Transfer UX Decisions](work/active/2026-11-15-live-transfer-ux.md) - UX and copy decisions for Live transfer, Note, Enter Code modal, and Request note flows.
 
 # Subdirectories
 

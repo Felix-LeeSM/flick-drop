@@ -8,7 +8,7 @@ status: stable
 
 # Security Model
 
-Flick is built around client-side encryption and short retention.
+Flick is designed around client-side encryption and short retention.
 
 ## Security Goal
 
@@ -16,33 +16,35 @@ Flick is built around client-side encryption and short retention.
 The server should never know the plaintext secret, passphrase, or derived key.
 ```
 
-The client generates a fresh `age` identity per secret and encrypts payloads
-before upload. Model A wraps that identity with a user-entered passphrase;
-Model B carries it in the URL fragment. The API, worker, PostgreSQL, NATS,
-Valkey, S3-compatible object storage, logs, and metrics handle ciphertext and
-safe metadata only.
+The browser generates a fresh age identity per secret and encrypts payloads to
+it before upload; Model A wraps that identity with a key derived from a
+user-entered passphrase, and Model B carries it in the link fragment. The API, worker, PostgreSQL, NATS, Valkey, S3-compatible object storage, logs, and
+metrics handle ciphertext and safe metadata only.
 
-For Model A, the client also derives a separate access proof with distinct KDF
-parameters. The API stores only a hash of that proof; it gates one-time open
-and cannot decrypt the payload.
+For Model A, the browser also derives a separate access proof from the same
+user input with separate KDF parameters. The API stores only a hash of that proof. The proof
+cannot decrypt the payload; it only gates the one-time open operation.
 
 ## Assets
 
 Protected assets:
 
-- Plaintext text secrets and file contents
-- Passphrases and derived encryption keys
-- Plaintext filenames
-- Private deployment credentials and admin/internal tokens
+- plaintext text secrets
+- plaintext file contents
+- passphrases
+- derived encryption keys
+- plaintext filenames
+- private deployment credentials
+- admin/internal tokens
 
 ## Trust Boundaries
 
 ```text
-Browser / CLI
+Browser
   owns plaintext, passphrase, and derived key
 
 flick-web
-  serves static UI and public client config only
+  serves UI and public client config only
 
 flick-api
   stores ciphertext, metadata, and access proof hashes
@@ -50,10 +52,13 @@ flick-api
   publishes outbox-backed jobs
 
 flick-worker
-  consumes jobs, owns flick_worker database, calls internal API endpoints
+  consumes jobs
+  owns the flick_worker database
+  calls internal API endpoints
 
 PostgreSQL
-  stores ciphertext and metadata in flick_api and flick_worker under separate roles
+  stores the ciphertext and safe metadata rows of both logical databases
+  under separate least-privilege roles (flick_api, flick_worker)
 
 NATS JetStream
   stores job IDs and small metadata only
@@ -64,310 +69,450 @@ Valkey
   never ciphertext
 
 S3-compatible object storage
-  stores large ciphertext only
+  stores larger ciphertext only
 ```
 
 ## Required Invariants
 
-- **URL hygiene:** Share link paths and queries contain only secret IDs. Model
-  B carries the age identity only in the URL fragment (`#key=AGE-SECRET-KEY-PQ-1...`),
-  which browsers never send to the server.
-- **No server-side secrets:** Passphrases and derived keys never reach the API.
-  Filenames are encrypted client-side before upload.
-- **Verified atomic open:** Ciphertext and the Model A wrapped identity are
-  returned only by a verified open that deletes the secret and its management
-  record in the same transaction. Metadata reads never return the wrapped
-  identity (preventing offline scrypt guessing without lockout).
-- **Lockout:** Five invalid access-proof attempts mark the secret consumed and
-  remove its ciphertext.
-- **Strict model separation:** Every secret is strictly Model A (both access
-  proof hash and access KDF params) or Model B (neither); mixed requests are
-  rejected.
-- **Broker and Valkey boundaries:** NATS messages carry IDs and small metadata
-  only, never ciphertext or keys. Valkey runs non-persistent
-  (`--save "" --appendonly no`) and holds only HMAC-SHA-256 rate-limit keys
-  (under `FLICK_RATELIMIT_KEY_SALT`, TTL at most 10 minutes) and live-transfer
-  metadata, never ciphertext or raw client networks.
-- **Observability boundaries:** Logs, metrics, and trace spans never carry
-  plaintext, passphrases, keys, ciphertext, client IPs, or delivery IDs.
-  Internal worker calls require `FLICK_INTERNAL_TOKEN`; `/metrics` on both API
-  and worker (`FLICK_WORKER_METRICS_ADDR`, default `:9091`, ClusterIP-only)
-  requires `FLICK_METRICS_TOKEN` and fails closed (`401`) when unset. Daily
-  usage counters (`internal/usage`) have no HTTP reader; Grafana runs on a
-  separate admin subdomain.
-- **Public repo boundary:** Real credentials and production config stay out of
-  this repository.
+- Share link path and query contain only secret IDs, never encryption keys.
+  Model B secrets additionally carry the secret's age identity in the URL
+  fragment (`#key=AGE-SECRET-KEY-PQ-1...`); fragments are never transmitted to the API, so the key stays
+  client-side. Keys must never appear in the path or query string, where the
+  server and access logs would see them.
+- Passphrases and derived keys must never be sent to the API.
+- Ciphertext payloads are returned only by a verified open operation that
+  deletes the secret and its management record in the same transaction.
+- The Model A wrapped identity is returned only by that verified open, never by
+  metadata reads: anyone holding it can test passphrases offline at scrypt cost
+  with no lockout.
+- Five invalid access-proof attempts mark the secret consumed and remove the
+  stored ciphertext payload.
+- NATS messages must never contain plaintext, passphrases, derived keys, or
+  ciphertext bodies.
+- Valkey stores hashed rate-limit keys (HMAC-SHA-256 with
+  `FLICK_RATELIMIT_KEY_SALT`, TTL ≤ 10 minutes) and live-transfer rendezvous
+  metadata only. Ciphertext, plaintext, passphrases, derived keys, and raw
+  client networks never enter Valkey, and it always runs non-persistent
+  (`--save "" --appendonly no`), so nothing it holds survives a restart or
+  reaches disk.
+- Logs, metrics, and trace spans must not include plaintext, passphrases,
+  derived keys, or full ciphertext bodies. Span attributes carry only safe
+  metadata (route, content kind, storage backend, status), never secret content.
+- Filenames stored server-side must be encrypted or opaque.
+- File names are encrypted in the browser as metadata before upload.
+- Internal worker to API calls require `FLICK_INTERNAL_TOKEN`.
+- The `/metrics` endpoint requires a separate bearer token (`FLICK_METRICS_TOKEN`); it never serves secret content, and an unset token fails closed (401). The worker exposes the same credential on its dedicated metrics listener (`FLICK_WORKER_METRICS_ADDR`, default `:9091`), which is ClusterIP-only.
+- Usage and access observability is admin-only and lives off the public site:
+  daily aggregate counters (`internal/usage`) are written with each state
+  change and have no HTTP reader, admin dashboards run on the cluster-side
+  Grafana (separate subdomain with its own login), and access-log search sees
+  paths and status codes with client IPs and delivery IDs masked (see Logs),
+  never secret content, passphrases, or ciphertext.
+- Public repository files must not contain real credentials or production
+  configuration.
+- A secret is either Model A or Model B, never a mix. Model A secrets carry an
+  access proof hash and access KDF parameters; Model B secrets carry neither.
+  A request that provides a proof without KDF (or vice versa) must be rejected.
 
 ## Encryption
 
-Secrets use standard `age` files ([age format v1](../../contracts/age-format-v1.md)):
+Secrets use standard age files ([age format v1](../../contracts/age-format-v1.md)):
 
-- Fresh hybrid `ML-KEM-768` + `X25519` age identity generated per secret
+- A fresh hybrid age identity per secret, generated in the client
   (`age-encryption` in the browser, `filippo.io/age` in the CLI).
-- 64 KiB authenticated chunks for streaming encrypt/decrypt; clients display
-  nothing until the final chunk authenticates.
-- Model A wraps the identity in an age `scrypt` file (work factor 18; clients
-  refuse above 20). Model B carries the identity in `#key=...`.
-- Model A access proofs use `PBKDF2-HMAC-SHA256` (600,000 to 6,000,000
-  iterations, random 128-bit salt), stored separately from the wrapped
-  identity.
+- 64 KiB authenticated chunks, so files encrypt and decrypt as streams. A client
+  shows content only after the final chunk authenticates.
+- Model A wraps the identity in an age scrypt passphrase file (work factor 18;
+  clients refuse more than 20). Model B carries the identity in the link
+  fragment.
+- Derived keys and identities stay in client memory.
+
+The API stores the age body, the age-encrypted filename, and for Model A the
+wrapped identity. None of these is secret without the passphrase or the link.
+
+The Model A access proof stays PBKDF2-HMAC-SHA256 (600,000 to 6,000,000
+iterations, random 128-bit salt), stored separately from the wrapped identity. It lets the
+browser prove the passphrase before the API returns the body. The API compares
+proof hashes and never receives the passphrase or the identity in the clear.
 
 ## Access Control Models
 
-Both models keep plaintext off the server; they differ in how open is
-authorized.
+Flick supports two access control models. Both keep the plaintext out of the
+server: the difference is how the open operation is authorized.
 
-### Model A: Passphrase Required (Opt-In)
+### Model A — Passphrase Required (Opt-In)
 
-The client derives the access proof and wraps the identity using distinct salts
-so a captured access proof cannot reproduce the encryption key.
+The browser derives both the encryption key and a separate access proof from a
+user-entered passphrase, using distinct KDF parameters. The API stores only a
+hash of the access proof and requires a matching proof on every open attempt.
+Because the access-proof KDF salt differs from the encryption KDF salt, a
+captured access proof cannot reproduce the encryption key.
 
-- Server refuses ciphertext without a valid proof; 5 invalid attempts lock and
-  purge the secret.
-- The built-in generator (`web/src/lib/crypto/passphrase.ts`) produces 16
-  Crockford base32 symbols (80 bits from `crypto.getRandomValues`) held in page
-  memory only. User-chosen passphrases may be weaker and rely on PBKDF2 cost
-  against offline guessing of a leaked proof hash.
+Security properties:
 
-### Model B: Link-Bearer (Default)
+- The server cannot return the ciphertext without a valid access proof.
+- Five invalid proof attempts mark the secret consumed and delete the payload.
+- Suitable when the receiver is expected to know a shared passphrase.
+- The create page can generate the passphrase in the browser
+  (`web/src/lib/crypto/passphrase.ts`): 16 Crockford base32 symbols, 80 bits
+  from `crypto.getRandomValues`, held only in page memory like a typed
+  passphrase. A user-chosen passphrase can be much weaker; its strength, with
+  the PBKDF2 cost, is what limits an offline guess against the stored
+  access-proof hash.
 
-The client places the hybrid age identity (`AGE-SECRET-KEY-PQ-1…`,
-`web/src/lib/crypto/fragment.ts`) in `#key=...` with no passphrase or KDF. The
-API stores `NULL` for access KDF and proof hash; whoever holds the full link is
-authorized.
+### Model B — Link-Bearer (Default)
 
-- One-time open (`max_views = 1`) bounds release. Because the API does not see
-  the fragment, possession of the secret ID alone can consume a Model B
-  delivery without decrypting it.
-- Before calling Open, the browser validates the fragment identity's bech32
-  checksum and length (`web/src/lib/components/OpenSecretPage.svelte:isIntactKey`)
-  so truncated messenger links fail without consuming the secret. After a
-  consuming open, dropped connections (`watchTransport`) or decryption failures
-  instruct the recipient to ask the sender to resend.
-- Like Model A, browser users trust the server to serve untampered JavaScript
-  (see Residual Risk). Never move the key into the path or query string.
+The browser generates the secret's fresh hybrid age identity, encrypts the
+payload to it, and places the identity itself (`AGE-SECRET-KEY-PQ-1…`, see
+[age format v1](../../contracts/age-format-v1.md) and
+`web/src/lib/crypto/fragment.ts`) in the URL fragment (`#key=...`), with no
+passphrase or KDF. The API
+stores `NULL` for the access KDF and access proof hash, and the open endpoint
+performs no proof validation. Whoever holds the full link (id plus fragment
+key) is authorized; the link is the capability.
 
-## One-Time Requests
+Security properties:
 
-[Request links](request-links.md) use independent submission and retrieval
-tokens (stored as SHA-256 hashes) and `age` files encrypted to a per-request
-hybrid `ML-KEM-768` + `X25519` recipient:
+- The server still never sees the key or plaintext: the key lives only in the
+  fragment, which browsers do not transmit, and decryption happens in the
+  browser.
+- One-time open (`max_views = 1`) bounds ciphertext release. The API accepts
+  the ID without checking the fragment key; the browser needs the key to
+  decrypt. Possession of an ID alone can therefore consume a Model B delivery.
+- The browser checks the fragment identity before Open
+  (`web/src/lib/components/OpenSecretPage.svelte` `isIntactKey`: the identity
+  must parse, which checks its bech32 checksum and length), so a link that a
+  messenger cut or altered is refused without consuming the delivery. After a
+  consuming Open, the page reports either a dropped connection (reading the
+  response body failed, `watchTransport`) or a payload that could not be
+  decrypted; both tell the recipient to ask the sender to send again, because
+  the delivery is gone.
+- Requires an honest-server assumption: a server that serves malicious client
+  code could exfiltrate the fragment key from the browser. This is the
+  web-E2EE limit shared with Model A; see Residual Risk.
 
-- The submission link cannot retrieve or decrypt content. The private retrieval
-  link carries the requester's age identity in its fragment with explicit
-  custody and browser-history warnings.
-- The API validates the canonical hybrid recipient, version 2 envelope, and age
-  header magic, releasing ciphertext once via an atomic consuming open. Only
-  requester decryption authenticates content inside the age file. Because
-  request ID and `kind` are not bound into the ciphertext, a compromised server
-  could relabel `text` vs. `file` (changing presentation only); per-request
-  identities prevent moving ciphertext across requests.
-- HTTP spans record only method, route template, and status (no bodies or
-  `Authorization` headers). The browser verifies that its identity matches
-  owner metadata before Open and keeps decrypted content and retry receipts in
-  memory only.
-- Large reservations bind one generation, attempt token, immutable envelope,
-  size, and ciphertext SHA-256. Finalize streams into a server-only final key
-  and accepts only matching length and checksum so a signed staging PUT can
-  never overwrite accepted content. Object read failures return `503` without
-  consuming; recurring `managed/requests/` scans clean up late writes even
-  after metadata expires.
-- Optional requester notes encrypt to a separate fresh hybrid age identity
-  (`encrypted_note`, verified by age header magic and deleted on open, revoke,
-  or expiry) placed only in `#mk=` inside the submission fragment.
+The key must travel only in the fragment. Placing it in the path or query
+string would send it to the API and into access logs, at which point the server
+could decrypt the payload on open — breaking the core invariant.
+
+## One-time requests
+
+[Request links](request-links.md) define independent submission/retrieval
+tokens and standard age files encrypted to a per-request hybrid ML-KEM-768 +
+X25519 recipient. The public submission link cannot retrieve or decrypt
+content. The private retrieval link deliberately carries the requester's age
+identity in its fragment, with explicit custody and history-exposure guidance.
+The API keeps separate SHA-256 capability hashes, accepts only a canonical
+hybrid recipient and the version 2 envelope, checks the age header magic, and
+releases the ciphertext once through non-consuming authenticated metadata and
+an atomic consuming open. It cannot authenticate anything inside an age file;
+the requester's decryption does. The request ID and kind are not bound into the
+ciphertext: each request has its own identity, so a body cannot move to another
+request, but the server could relabel its kind, which changes only how the
+browser presents the bytes. HTTP spans contain only method, route template, and
+status; request bodies and Authorization are excluded. The browser checks that
+its identity's recipient matches owner metadata before Open, and keeps decrypted
+content and retry receipts only in memory. Large file reservations bind one
+generation, attempt token, immutable envelope, size, and ciphertext SHA-256.
+Finalize streams the upload into a pre-reserved server-only final key and
+accepts it only if the bytes it wrote match that length and checksum; a signed
+staging PUT cannot overwrite accepted content. The API rechecks reservation and
+original expiry at acceptance, and object read failures never consume.
+Generation exhaustion returns unavailable. Recurring request-prefix cleanup
+handles late writes even after capability metadata is gone.
+
+If an optional requester note is attached, the requester browser encrypts it to a
+separate fresh hybrid age identity before `POST /api/requests` (`encrypted_note`,
+verified only by age header magic and deleted on open, revoke, or expiry) and
+places that memo identity in `#mk=` inside the submission fragment only. The
+server never sees the note plaintext or memo identity.
 
 ## Live Relay (Live Transfer)
 
-Live Transfer (`/api/pipe/*`, `internal/piperelay`) streams age-encrypted
-payloads between devices through API memory with waiting-room metadata in
-non-persistent Valkey, writing nothing to PostgreSQL or object storage. See
-[live-relay.md](live-relay.md) for the full encryption model, Valkey boundary,
-and residual risks.
+Live Transfer (`/api/pipe/*`, `internal/piperelay`) streams an age-encrypted
+payload between browsers through API memory with waiting-room metadata in
+non-persistent Valkey, never writing to PostgreSQL or object storage. The full
+encryption model, Valkey data boundary, waiting-room confirmation rules, and
+residual risks live in [live-relay.md](live-relay.md).
 
 ## Rate Limiting (Shared Across API Replicas)
 
-Secret open, sender management, request routes, and live relay `/init`,
-`/join`, and `/status` are rate-limited by client network plus scope
-(`internal/httpapi/ratelimit.go:rateLimiter.middleware`). Client network is
-resolved via `FLICK_TRUSTED_PROXIES` with IPv6 collapsed to `/64`
-(`clientNetwork`) so one IPv6 subscriber cannot rotate through $2^{64}$
-buckets.
+Secret open, sender management, request routes, and the live relay's `/init`,
+`/join`, and `/status` are rate-limited. Every rate-limited endpoint keys its
+buckets by client network plus a scope
+(`internal/httpapi/ratelimit.go` `rateLimiter.middleware`). The client network
+is the client IP resolved through `FLICK_TRUSTED_PROXIES`, with an IPv6 address
+collapsed to its /64 (`internal/httpapi/ratelimit.go` `clientNetwork`), because
+one IPv6 subscriber usually holds a whole /64 and could otherwise rotate through
+2^64 fresh buckets. Each limiter instance in `internal/httpapi/router.go` picks
+one of two scopes:
 
-- **`perResourceID`:** One bucket per client network and secret ID, used by
-  secret open (`openLimiter`) and management status/revoke (`managementLimiter`,
-  shared per delivery).
-- **`perNetwork`:** One bucket per client network across all routes on the
-  limiter, used by secret/request creation, all `/api/requests/{id}` calls
-  (`requestLimiter`), and live relay `/init`, `/join`, and `/status`.
+- `perResourceID`: one bucket per client network and secret ID. Secret open
+  (`openLimiter`) and the two management calls, status and revoke
+  (`managementLimiter`, one shared bucket per delivery), use it, so guesses
+  against one secret are bounded without slowing the same client's access to
+  another.
+- `perNetwork`: one bucket per client network for every route on the limiter.
+  Secret and request creation, every `/api/requests/{id}` call
+  (`requestLimiter`, so rotating request IDs buys no fresh bucket), and the
+  live relay's `/init`, `/join`, and `/status` use it.
 
-When `FLICK_VALKEY_ADDR` is set, replicas share a Lua token bucket
-(`tokenBucketScript`, Valkey server clock) keyed by `rl:` + hex HMAC-SHA-256 of
-limiter name and bucket key under `FLICK_RATELIMIT_KEY_SALT` (`sharedBucketTTL`
-= 2 minutes). On a Valkey error or 250 ms timeout, each replica falls back to
-its in-process bucket for 5 seconds (`sharedBucketRetryAfter`) and increments
-`flick_ratelimit_fallback_total`.
+With `FLICK_VALKEY_ADDR` set, every API replica spends the same buckets: a
+Lua token bucket (`internal/httpapi/ratelimit.go` `tokenBucketScript`, timed
+by the Valkey server clock) runs on the key `rl:` + hex HMAC-SHA-256 of the
+limiter name and bucket key under `FLICK_RATELIMIT_KEY_SALT`, so Valkey never
+holds a raw client network, and each key expires after 2 minutes
+(`sharedBucketTTL`). A Valkey error or timeout (250 ms) fails open to the
+replica's own in-process bucket for the next 5 seconds
+(`sharedBucketRetryAfter`): limits keep holding per replica, so a client can
+get at most one budget per replica during an outage, and every such decision
+counts in `flick_ratelimit_fallback_total`.
 
 ## Structured Credentials
 
-Structured credentials are a client-side text encoding (`FLCR1:` + JSON
-matching `contracts/credential-payload.schema.json`) encrypted through the
-standard `kind: "text"` secret or request path. The API never sees labels,
-values, notes, titles, or which fields are masked. The `secret` boolean is a UI
-masking hint only; all fields share the same encryption, open, and TTL rules.
+Structured credentials are a browser-side text-secret encoding, not a new server
+secret kind.
+
+The create page serializes credential templates as `FLCR1:` followed by JSON
+matching `contracts/credential-payload.schema.json`, then encrypts that string
+through the existing text-secret path. The request submission page uses the same
+encoding and submits it as a `kind:"text"` request payload. The API stores and
+returns the encrypted payload as `kind:"text"` and never sees field labels,
+values, notes, titles, or which fields were marked secret.
+
+The `secret` field in the credential payload is a UI rendering hint. It tells
+the browser to mask a value before encryption and after decryption, but it is
+not a security boundary. All credential fields, notes, and titles get the same
+browser-side encryption, open requirements, one-time open, and TTL cleanup as an
+ordinary text payload on the same path, whether a secret link or a request.
 
 ## Deletion and Residual Risk
 
-Deleting a secret means Flick stops serving its ciphertext and no server
-component knows the passphrase or derived key. Residual risks remain:
+Deleting a secret means Flick no longer serves its ciphertext and no server
+component knows the passphrase or derived key.
 
-- **Storage and backups:** PostgreSQL dead tuples hold deleted rows until
-  autovacuum, and backups may retain old ciphertext. Runbooks document vacuum
-  and backup retention; Flick communicates ephemeral delivery, not guaranteed
-  physical erasure.
-- **Endpoints and sharing:** Clipboard managers, screenshots, chat history, or
-  a compromised browser can expose plaintext or passphrases.
-- **Actively malicious server (browser limit):** Browser users trust the server
-  to deliver untampered JavaScript. An actively malicious operator could serve
-  modified JS to exfiltrate passphrases or Model B keys during open. Browser
-  encryption therefore protects against passive leakage (DB, log, backup
-  compromise), not an actively malicious server.
-- **CLI mitigation:** Installing `flick` (`cmd/flick`) from a verified
-  `.github/workflows/release-cli.yml` release (`SHA256SUMS` checked) removes
-  trust in server-delivered JS. `internal/clientcrypto` pins parity with the
-  browser via `tests/fixtures/client-crypto-vectors.json`. By default,
-  `flick open` saves to a `0600` file
-  (`internal/flickcli/open.go:reserveAutoDestination`) and prints only the path
-  so secrets stay out of scrollback and CI logs (`-reveal` opts into stdout;
-  `-json` omits secret values unless paired with `-reveal`). A failed post-open
-  write rescues the payload to a `0600` OS temp file
-  (`cmd/flick/main.go:writeRescueFile`), and broken stdout writes exit `1`
+Residual risks remain:
+
+- The database engine may retain deleted ciphertext on disk after deletion:
+  Postgres in dead tuples until autovacuum.
+- Backups may retain old ciphertext.
+- Clipboard managers, screenshots, or chat history may retain the passphrase if
+  users share it insecurely.
+- A compromised browser can read plaintext before encryption or after decrypt.
+- A compromised server can deny service, delete data early, or serve malicious
+  web assets.
+- Flick's web client trusts the server to deliver untampered JavaScript. A
+  server that actively turns malicious (as opposed to one whose data merely
+  leaks) can serve modified client code that exfiltrates the passphrase or
+  Model B fragment key during open, recovering the plaintext. The design
+  therefore targets passive leakage (database, log, backup exposure), not an
+  actively malicious server, for anyone using the browser.
+
+  The `flick` CLI (`cmd/flick`) does close this gap for its own users. It is
+  installed once and the server cannot re-deliver it, so a server that turns
+  malicious cannot swap out the code that holds the passphrase or the fragment
+  key. That protection is only as good as the install: it depends on the
+  binary being fetched from a release built by `.github/workflows/release-cli.yml`
+  from a commit already on `main`, and on the downloader checking `SHA256SUMS`.
+  The CLI carries its own copy of the client crypto in `internal/clientcrypto`,
+  which is a second implementation of the same wire format and is pinned to the
+  browser's by the shared golden vectors in
+  `tests/fixtures/client-crypto-vectors.json` — see that package's `AGENTS.md`
+  for why those vectors must not be regenerated to make a test pass.
+  Opened values stay off stdout by default: `flick open` reserves a 0600 file
+  (`internal/flickcli/open.go:reserveAutoDestination`) and prints only its
+  path, so decrypted secrets do not land in terminal scrollback or agent and
+  CI logs; `-reveal` (`cmd/flick/main.go:runOpen`) is the explicit opt-in for
+  stdout, and `-json` omits secret-field values unless paired with it
+  (`cmd/flick/main.go:reportOpenedResult`). A `-reveal` write that fails after
+  the secret was consumed rescues the payload to a 0600 file in the OS temp
+  directory (`cmd/flick/main.go:writeRescueFile`), never to stdout, so that
+  directory is where the plaintext then rests until it is moved or deleted.
+  The other stdout lines — a share or request link, a saved path, a live code
+  — end the command with exit 1 when stdout cannot take them
   (`cmd/flick/main.go:printLine`).
+
+Runbooks must document checkpoint/vacuum and backup retention behavior. The
+product should communicate that Flick is ephemeral delivery, not guaranteed
+physical erasure.
 
 ## Logs
 
-Logs record that an event occurred, never who triggered it or which delivery it
-targeted. Client IPs and delivery IDs are always stripped with no configuration
-toggle to keep them (unsalted IPv4 hashes are trivially reversible over $2^{32}$
-addresses, and salted hashes still correlate a client across retention).
+Logs record that something happened, never who did it or to which delivery.
+Client IP addresses and delivery IDs are always removed; there is no setting
+that keeps them, because an operator option to log them would make the
+guarantee depend on trusting each operator's configuration. IPs are not hashed
+either: an unsalted hash of an IPv4 address is reversed by trying all 2^32
+addresses, and a salted one still links one client's actions for the whole
+retention period.
 
-- **`flick-web` nginx (`web/nginx.conf`, `flick_private`):** Records time,
-  method, masked path (`/s/`, `/m/`, `/r/` IDs rewritten to `<id>`), status,
-  size, duration, and User-Agent. Omits client IP, referrer, and query string.
-  nginx error lines still include client IPs, which Alloy masks.
-- **Edge Traefik (ops bootstrap):** JSON access log dropping `ClientHost`,
-  `ClientAddr`, `ClientPort`, and all request headers (`X-Flick-Pipe-*`).
-  `RequestPath` keeps the ID at source; Alloy masks it.
-- **API and worker:** No per-request logs. Error strings strip secret IDs and
-  object keys (`internal/worker/cleanup.go:objectDeleteError`,
-  `internal/secrets/reaper.go`, `internal/storage/object.go`).
-- **Loki / Alloy (`deploy/base/monitoring/alloy.yaml`, `loki.process "private"`):**
-  Masks delivery IDs in web, `/api/secrets/`, `/api/requests/`,
-  `/internal/secrets/`, `/internal/pipe/stream/`, and object-key paths to
-  `<id>` and masks IPv4/IPv6 addresses to `<ip>` before storage (7-day
-  retention).
+- `flick-web` nginx (`web/nginx.conf`, log format `flick_private`): time,
+  method, path, status, size, duration, User-Agent. No client address, no
+  referrer (a referrer can carry `/s/{id}`), no query string, and the ID in
+  `/s/`, `/m/`, `/r/` paths becomes `<id>`. nginx error lines still name the
+  client address; Loki masks it.
+- Edge traefik (ops bootstrap): JSON access log with `ClientHost`,
+  `ClientAddr`, and `ClientPort` dropped and request headers dropped (the live
+  relay code, connection ID, and sender token travel in `X-Flick-Pipe-*`
+  headers). `RequestPath` keeps the ID at the source; Loki masks it.
+- API and worker: no per-request log. Error texts carry no secret ID or object
+  key (`internal/worker/cleanup.go:objectDeleteError` and the cleanup call's
+  `*url.Error`, `internal/secrets/reaper.go`, `internal/storage/object.go`).
+- Loki (`deploy/base/monitoring/alloy.yaml`, `loki.process "private"`): every
+  shipped line has delivery IDs in web paths, public and internal API paths
+  (`/api/secrets/`, `/api/requests/`, `/internal/secrets/`), live-transfer
+  code hashes in pod-to-pod stream paths (`/internal/pipe/stream/`), and object
+  keys replaced with `<id>` and IPv4/IPv6 addresses with `<ip>`, before storage
+  (7-day retention).
 
-Abuse mitigation does not depend on logged IPs: rate limiters key by client
-network in memory or HMAC-SHA-256 in Valkey, alongside edge/CDN blocking.
+Abuse handling does not rely on logged IPs: the API rate limiters key by client
+network in process memory, or in Valkey only as an HMAC-SHA-256 digest under
+`FLICK_RATELIMIT_KEY_SALT` (`internal/httpapi/ratelimit.go`), and an edge proxy
+or CDN in front of a deployment applies its own blocking.
 
 ## Transport
 
-Production requires HTTPS at the ingress. Clients enforce the browser
-secure-context rule (`https://` everywhere; `http://` only for `localhost`,
-`*.localhost`, and loopback IPs) because plain HTTP lets a network attacker
-swap JS or intercept `access_proof` and request tokens:
+Production deployments require HTTPS at the ingress. Internal cluster traffic
+may start as plain HTTP protected by namespace boundaries and internal tokens,
+but this is not a substitute for public TLS.
 
-- **Web:** Because pure-JS `age-encryption` hybrid keys would still run without
-  `crypto.subtle`, `web/src/routes/+layout.svelte` replaces every screen with
-  `web/src/lib/components/InsecureOriginPage.svelte` when
-  `window.isSecureContext` is false (no API calls; links to `https://`).
-- **CLI:** `internal/flickcli/link.go:RequireSecureTransport` rejects plain
-  HTTP on `-server`, `FLICK_SERVER`, `-share-url`, parsed links, and redirects
-  (`internal/flickcli/client.go:refuseInsecureRedirect`).
+Clients refuse plain HTTP to a remote host, using the browser's secure-context
+rule: `https://` anywhere, `http://` only for `localhost`, `*.localhost`, and
+loopback IPs. Over plain HTTP a network attacker can swap the web app's code and
+read the `access_proof` and request tokens sent to the API.
 
-Both catch missing TLS on a deployment; only ingress TLS prevents an active
-network attacker from serving altered code.
+- Web: the browser hides `crypto.subtle` outside a secure context, but
+  `age-encryption` hybrid recipients (`MLKEM768X25519` from
+  `@noble/post-quantum`) run in pure JS, so passphrase-free links would still be
+  created and opened. `web/src/routes/+layout.svelte` therefore renders
+  `web/src/lib/components/InsecureOriginPage.svelte` in place of every page when
+  `window.isSecureContext` is false. That page calls no API and links to the same
+  address over `https://`.
+- CLI: `internal/flickcli/link.go:RequireSecureTransport` refuses the server URL
+  (`-server`, `FLICK_SERVER`), `-share-url`, every link the CLI reads, and a
+  redirect onto plain HTTP (`internal/flickcli/client.go:refuseInsecureRedirect`).
+  `*.localhost` is accepted by name; unlike a browser, Go resolves it through the
+  system resolver.
+
+Both checks stop a deployment that forgot TLS. They are no defense against an
+attacker who already serves altered code, which only TLS at the ingress prevents.
 
 ## Web Response Headers
 
-`web/nginx.conf` sets security headers on HTML responses (`location /`); static
-sub-resources re-assert `nosniff`.
+The web app is a static SPA served by nginx (`web/nginx.conf`). Because the
+plaintext, passphrase, and derived key live only in the browser, the headers
+that constrain page-context code are part of the trust boundary, not cosmetic
+hardening. They apply to the HTML responses (`location /`); a CSP on the static
+sub-resources would be meaningless, so only `nosniff` is re-asserted there.
 
 | Header | Value | Purpose |
 | --- | --- | --- |
-| `X-Frame-Options` | `DENY` (with CSP `frame-ancestors 'none'`) | Prevents clickjacking on create/open screens. |
-| `X-Content-Type-Options` | `nosniff` | Disables MIME sniffing (also on immutable assets). |
-| `Referrer-Policy` | `no-referrer` | Prevents leaking `/s/{id}` on outbound navigation. |
-| `Permissions-Policy` | `camera=(), microphone=(), geolocation=()` | Disables unused browser sensors. |
+| `X-Frame-Options` | `DENY` (with CSP `frame-ancestors 'none'`) | Create/open pages are not framable — anti-clickjacking. |
+| `X-Content-Type-Options` | `nosniff` | No MIME sniffing (also on the immutable assets). |
+| `Referrer-Policy` | `no-referrer` | Never leak the `/s/{id}` path on outbound navigation. |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=()` | The app uses none of these. |
 
 CSP directives:
 
-| Directive | Value | Purpose |
+| Directive | Value | Why |
 | --- | --- | --- |
-| `default-src` | `'self'` | Same-origin baseline. |
-| `script-src` | `'self' 'unsafe-inline'` | Allows SvelteKit's build-varying inline hydration bootstrap and `app.html`'s offline browser check (see limitation below). |
-| `style-src` | `'self' 'unsafe-inline'` | Allows Tailwind v4 runtime `<style>` and `app.html` inline styles. |
-| `img-src` | `'self' data:` | Allows inline `data:` SVG CSS background. |
-| `connect-src` | `'self' ${FLICK_CSP_CONNECT_SRC}` | Allows same-origin API plus runtime-injected object-store origins (empty when `FLICK_STORAGE_BACKENDS` is empty). |
+| `default-src` | `'self'` | Same-origin baseline for anything not named below. |
+| `script-src` | `'self' 'unsafe-inline'` | The SvelteKit hydration bootstrap is inline and its hash changes every build, so nginx cannot pin it; app modules load from `'self'`. `web/src/app.html` also carries a small inline unsupported-browser check that makes no requests. See the limitation below. |
+| `style-src` | `'self' 'unsafe-inline'` | Tailwind v4 injects runtime `<style>`; `app.html` uses an inline `style` attribute. |
+| `img-src` | `'self' data:` | A CSS background uses an inline `data:` SVG. |
+| `connect-src` | `'self' ${FLICK_CSP_CONNECT_SRC}` | API is same-origin; the object-store origin for direct large-file uploads is appended at runtime (empty when `FLICK_STORAGE_BACKENDS` is empty). |
 | `frame-ancestors` | `'none'` | Anti-clickjacking. |
-| `base-uri`, `form-action` | `'self'` | Blocks base-tag hijack and cross-origin form posts. |
-| `object-src` | `'none'` | Disables plugins. |
+| `base-uri`, `form-action` | `'self'` | No base-tag hijack, no cross-origin form posts. |
+| `object-src` | `'none'` | No plugins. |
 
-`connect-src` is the primary exfiltration boundary: even an injected script can
-reach only `'self'` and configured object-store origins, injected at container
-start via `envsubst` from `FLICK_CSP_CONNECT_SRC` ([env contract](env-contract.md)).
+`connect-src` is the load-bearing directive: even an injected script (which
+`'unsafe-inline'` does not stop) cannot exfiltrate the plaintext or passphrase to
+an arbitrary origin — it may only reach `'self'` and the configured object stores.
+The object store origins are deployment-specific and unknown at web build time (one shared
+image), so the CSP is rendered by the nginx envsubst entrypoint from
+`FLICK_CSP_CONNECT_SRC` (see [env contract](env-contract.md)); enabling
+object storage (`FLICK_STORAGE_BACKENDS`) means setting it to every
+`FLICK_STORAGE_<NAME>_ENDPOINT` origin.
 
-**`script-src 'unsafe-inline'` trade-off:** Build-time script hashes cannot be
-combined with runtime `connect-src` across `<meta>` and nginx CSP headers
-because dual CSPs intersect rather than union. Because Flick renders no
-untrusted HTML and `connect-src` bounds egress, this trade-off stands until
-both inline scripts are externalized. `Strict-Transport-Security` is set at the
-production TLS ingress, not on the `:8080` pod.
+Limitation and upgrade path: `script-src 'unsafe-inline'` is weaker than a
+hash/nonce policy. The HTML carries two inline scripts: the SvelteKit hydration
+bootstrap and the unsupported-browser check in `web/src/app.html` (it tests
+`CSSPropertyRule` and `color-mix` support and makes no requests). Hashing is
+build-time only, but `connect-src` must stay runtime, and a `<meta>` CSP and an
+nginx CSP *intersect* rather than union — so the two cannot be combined to both
+pin scripts and allow a runtime origin. The app renders no untrusted HTML and
+`connect-src` already bounds exfiltration, so the inline-script allowance is an
+accepted trade-off until both inline scripts are externalized.
 
-## Advertising Boundary
+`Strict-Transport-Security` is intentionally not set on the pod (plain `:8080`,
+local `flick.localhost` base ingress); production overlays add HSTS at the
+TLS-terminating ingress (see Transport above).
 
-The app origin must never load third-party ad or analytics scripts, including
-on public routes sharing the SvelteKit layout. Only an optional first-party
-static sponsor is allowed on `/guides/`; see
-[advertising-experiment.md](advertising-experiment.md).
+## Advertising boundary
 
-## Sender Management
-
-[Sender management v1](../../contracts/sender-management-v1.md) issues each
-delivery an independent 32-byte random management bearer token (stored as a
-SHA-256 hash). The `/m/{id}#manage={token}` fragment never carries the
-encryption key, expires at the original content deadline, and never returns
-content or decrypts it.
-
-- **In-memory recipient handoff:** `ManageSecretPage.svelte` receives the
-  recipient link in memory only; reloads or other devices show status and
-  cancellation without reconstructing the link. Until the sender copies,
-  shares, or opens QR, SvelteKit `beforeNavigate` warns before leaving.
-- **Opened means forgotten:** A committed open deletes `secrets` and
-  `secret_management` atomically, so later management status, cancellation
-  (including a losing race), metadata, and repeated open all return the
-  unknown-ID response byte for byte. Invalid-proof lockout and sender
-  cancellation retain their outcomes until the original deadline.
-- **Residual traces after open:**
-  - `managed/secrets/{id}` remains in `secret_open_grace` for 35 minutes.
-  - The `delete_oci_object` outbox row holds the key until pruned 1 hour after
-    publish (or indefinitely if `failed`).
-  - NATS JetStream holds the message until worker ack.
-  - Worker errors and dead letters mask `object_key`
-    (`internal/worker/cleanup.go:objectDeleteError`,
-    `internal/worker/processor.go:deadLetterPayloadJSON`), though a `job_id`
-    still links worker rows to an existing outbox row.
-  - Edge Traefik node container logs hold unmasked paths until kubelet
-    rotation (Loki stores only masked lines).
-  - PostgreSQL dead tuples and backups may retain deleted rows until
-    autovacuum or backup rotation.
-- Keep raw management tokens strictly in the browser fragment, creation
-  response, and `Authorization` header — never in persistent storage, logs,
-  telemetry, or worker messages.
+The app origin must not load third-party advertising or analytics scripts,
+including on public routes that share the SvelteKit runtime. Creation, open,
+management, and request pages handle browser-only secrets. M10 permits only
+an optional first-party static sponsor on public guides; the scope, separate
+origin requirement for future ad-network trials, and aggregate measurement
+rules are defined in [Advertising experiment](advertising-experiment.md).
 
 ## Future Security Features
 
-- Argon2id client-side KDF after WASM dependency review.
-- Hash/nonce `script-src` once inline bootstrap scripts are externalized.
-- Admin audit viewer without sensitive values.
-- Optional notification without revealing secret contents.
-- Reproducible or signed CLI release artifacts beyond `SHA256SUMS`.
+- Argon2id client-side KDF after WASM dependency review
+- hash/nonce `script-src` to drop the inline-script allowance (see Web Response
+  Headers for why it is deferred)
+- admin audit viewer without sensitive values
+- optional notification without revealing secret contents
+- reproducible or signed CLI release artifacts, so a downloader can verify more
+  than the `SHA256SUMS` published alongside the binaries
+
+## M8 Sender Management
+
+[Sender management v1](../../contracts/sender-management-v1.md) is the accepted
+design. #200 implements issuance and status; #201 implements cancellation and
+recurring object cleanup. `web/src/lib/components/ManageSecretPage.svelte` implements
+the #202 browser status/cancellation flow. New deliveries get an independent
+32-byte random management bearer; the API stores only its SHA-256 hash. The
+private management fragment never contains the recipient encryption key. Status
+and cancellation authority end at the original content expiry; neither operation
+returns content or grants decryption. Initial recipient-link sharing uses a
+browser-memory handoff. Refresh or a different device offers status/cancellation
+only, with no recipient-link recovery. Because leaving loses that in-memory link
+for good, `ManageSecretPage.svelte` warns through SvelteKit `beforeNavigate`
+(the browser's unload prompt on reload or close, a confirm on in-app links)
+until the sender copies, shares, or shows the recipient link as a QR code; the
+warning keeps the link in memory and never persists it.
+
+A committed one-time open is a release decision, not evidence of a human read.
+Opened means forgotten: the open transaction deletes the secret and its
+management record, so the server cannot later say that anything existed under
+that ID. Management status, cancellation (including a cancellation that loses
+the race to an open), recipient metadata, and a repeated open all return the
+response an unknown ID gets, byte for byte. Management still distinguishes
+invalid-proof lockout and sender cancellation, which keep their outcomes until
+the original expiry. Residual traces remain outside that guarantee:
+
+- a bucket body's `managed/secrets/{id}` key stays in `secret_open_grace` for
+  35 minutes;
+- the same key stays in its `delete_oci_object` outbox row until the reaper
+  prunes it one hour after publish, and indefinitely in a `failed` outbox row
+  kept for diagnosis;
+- while a delete job is live, NATS JetStream holds the key in the message until
+  the worker acknowledges it;
+- worker failures carry no key: `internal/worker/cleanup.go:objectDeleteError`
+  names the job ID, reason, and backend and masks the key in the bucket SDK's
+  message for `job_receipts.last_error`, `job_attempts.error`, `dead_letters`,
+  and the `worker job failed` log line, and
+  `internal/worker/processor.go:deadLetterPayloadJSON` drops `object_key` from
+  a dead-lettered object delete;
+- a job ID still links worker rows to an outbox row while that row exists;
+- the edge proxy (traefik) writes request paths, which include the secret ID,
+  to its container log on the node until kubelet rotates it; Loki only ever
+  receives the masked line (see Logs);
+- Database pages and backups may hold deleted rows: Postgres dead tuples until
+  autovacuum.
+
+Raw management tokens belong only in the private browser fragment,
+the creation response, and the management Authorization header; exclude them
+from persistent browser storage, logs, telemetry, and worker messages.
