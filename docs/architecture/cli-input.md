@@ -70,6 +70,11 @@ makes. Process and release rules for the CLI stay in `cmd/flick/AGENTS.md`.
   (`cmd/flick/main.go:openFileInput`). `-name` sets the file name the
   recipient sees (default: the path's base name, or `stdin` for `-file -`)
   and is refused without `-file` (`cmd/flick/main.go:errNameWithoutFile`).
+- `flick send -live` with piped stdin (`-file -`, `-credential -`, or piped
+  text) cannot take the interactive receiver confirmation, which
+  `cmd/flick/main.go:promptLivePick` reads from stdin. Without `-confirm auto`
+  or `-confirm <nnn>`, `cmd/flick/main.go:sendLive` refuses before reading
+  the input or making any request, because stdin is not a terminal.
 - `flick send -generate-passphrase` protects the secret with
   `internal/clientcrypto/passphrase.go:GeneratePassphrase` (80 bits, the shape
   of `web/src/lib/crypto/passphrase.ts:generatePassphrase`) and prints it on
