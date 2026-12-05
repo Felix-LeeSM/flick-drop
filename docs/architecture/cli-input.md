@@ -54,6 +54,11 @@ makes. Process and release rules for the CLI stay in `cmd/flick/AGENTS.md`.
   so a `-reveal` round trip returns the same bytes. Empty or whitespace-only
   stdin is refused, matching the emptiness check in
   `web/src/lib/components/CreateSecretPage.svelte` (`plaintext.trim()`).
+- `-file -` on `flick send`, `flick send -live`, and `flick submit` reads the
+  file bytes from stdin and is refused when stdin is a terminal
+  (`cmd/flick/main.go:openFileInput`). `-name` sets the file name the
+  recipient sees (default: the path's base name, or `stdin` for `-file -`)
+  and is refused without `-file` (`cmd/flick/main.go:errNameWithoutFile`).
 - `flick send -credential <path|->` sends a structured credential as JSON
   validated against `contracts/credential-payload.schema.json`
   (`internal/flickcli/credential.go:ParseCredentialInput`); an invalid payload

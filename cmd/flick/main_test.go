@@ -257,6 +257,70 @@ func TestReadTextEnforcesInlineLimit(t *testing.T) {
 	})
 }
 
+func TestOpenFileInputReadsStdinForADash(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	withStdin(t, "\x00binary\nbytes", func() {
+		file, name, err := openFileInput("-", "")
+		if err != nil {
+			t.Fatalf("openFileInput: %v", err)
+		}
+		defer file.Close()
+		got, err := io.ReadAll(file)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if string(got) != "\x00binary\nbytes" || name != "stdin" {
+			t.Errorf("got %q named %q, want the piped bytes named stdin", got, name)
+		}
+	})
+}
+
+func TestOpenFileInputNamesTheFileFromNameOrPath(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ path, name, want string }{
+		{path, "", "notes.txt"},
+		{path, "renamed.txt", "renamed.txt"},
+		{path, "../../etc/passwd", "passwd"},
+	}
+	for _, c := range cases {
+		file, name, err := openFileInput(c.path, c.name)
+		if err != nil {
+			t.Fatalf("openFileInput(%q, %q): %v", c.path, c.name, err)
+		}
+		file.Close()
+		if name != c.want {
+			t.Errorf("openFileInput(%q, %q) name = %q, want %q", c.path, c.name, name, c.want)
+		}
+	}
+	withStdin(t, "x", func() {
+		file, name, err := openFileInput("-", "dir.tgz")
+		if err != nil {
+			t.Fatalf("openFileInput stdin: %v", err)
+		}
+		file.Close()
+		if name != "dir.tgz" {
+			t.Errorf("stdin name = %q, want dir.tgz", name)
+		}
+	})
+}
+
+func TestNameWithoutFileIsRefused(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	for _, args := range [][]string{
+		{"send", "-name", "x.txt", "text"},
+		{"submit", "https://flick.example/r/abc#key=AGE-SECRET-KEY-1", "-name", "x.txt", "text"},
+	} {
+		err := run(args)
+		if err == nil || !strings.Contains(err.Error(), "-name") {
+			t.Errorf("run(%q) = %v, want an error naming -name", args, err)
+		}
+	}
+}
+
 func TestFileNameOfKeepsOnlyTheBaseName(t *testing.T) {
 	withTimeout(t, 30*time.Second)
 	for input, want := range map[string]string{
