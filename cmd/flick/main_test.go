@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -314,10 +315,29 @@ func TestNameWithoutFileIsRefused(t *testing.T) {
 		{"send", "-name", "x.txt", "text"},
 		{"submit", "https://flick.example/r/abc#key=AGE-SECRET-KEY-1", "-name", "x.txt", "text"},
 	} {
-		err := run(args)
-		if err == nil || !strings.Contains(err.Error(), "-name") {
-			t.Errorf("run(%q) = %v, want an error naming -name", args, err)
+		if err := run(args); !errors.Is(err, errNameWithoutFile) {
+			t.Errorf("run(%q) = %v, want errNameWithoutFile", args, err)
 		}
+	}
+}
+
+func TestSendRefusesAnUnreadableFileBeforeAnyRequest(t *testing.T) {
+	withTimeout(t, 30*time.Second)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unexpected", http.StatusTeapot)
+	}))
+	defer server.Close()
+
+	missing := filepath.Join(t.TempDir(), "missing.bin")
+	err := runSend(context.Background(), []string{"-server", server.URL, "-file", missing})
+
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("runSend = %v, want the missing file error", err)
+	}
+	if got := requests.Load(); got != 0 {
+		t.Errorf("server saw %d requests, want 0 before the file input is opened", got)
 	}
 }
 

@@ -206,7 +206,6 @@ func runSend(ctx context.Context, args []string) error {
 	wantPassphrase := *askPassphrase
 
 	client := newClient(server)
-	limits := client.Config(ctx)
 
 	switch {
 	case *filePath != "":
@@ -249,6 +248,8 @@ func runSend(ctx context.Context, args []string) error {
 			}
 		}
 	default:
+		// Fetched only here so a refused -file - or credential input makes no request.
+		limits := client.Config(ctx)
 		text, err := readText(flags.Args(), limits.PayloadInlineMaxBytes)
 		if err != nil {
 			return err
