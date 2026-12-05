@@ -80,8 +80,8 @@ credential as label-colon-value lines. To pipe text into a file, say
   flick open -reveal <link> > secret.txt
 
 Piped text is sent byte-exact, trailing newlines included. echo adds one;
-echo -n does not:
-  echo -n "$TOKEN" | flick send
+printf '%s' does not:
+  printf '%s' "$TOKEN" | flick send
 
 Text that begins with a dash needs "--" first, or it is read as a flag:
   flick send -- -----BEGIN...
@@ -107,7 +107,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, usage)
+		io.WriteString(os.Stderr, usage)
 		return errors.New("no command given")
 	}
 
@@ -138,10 +138,10 @@ func run(args []string) error {
 	case "version":
 		return printLine(clientVersion())
 	case "-h", "--help", "help":
-		fmt.Print(usage)
+		io.WriteString(os.Stdout, usage)
 		return nil
 	default:
-		fmt.Fprint(os.Stderr, usage)
+		io.WriteString(os.Stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 }
