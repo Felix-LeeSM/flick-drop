@@ -40,11 +40,11 @@ Frontend application built with SvelteKit.
 - **Design ownership:** The main agent drafts visual and UI/UX design (layout,
   tokens, interaction, mockups). Subagents may review architecture or logic but
   do not produce visual designs.
-- **Design system:** Keep and refine the current teal-and-serif design system
-  rather than doing full redesigns (`docs/log.md`). When the user selects a UI
-  candidate, build it as a prototype without re-asking about conflicts with
-  older UI rules or tests; update conflicting tests and list them in the report.
-  Stop and ask only for security or data-loss issues.
+- **Design system:** Keep and refine the current teal-and-serif design system;
+  full redesigns were rejected on 2026-11-16 (`docs/log.md`). When the user
+  selects a UI candidate, build it as a prototype without re-asking about
+  conflicts with older UI rules or tests; update conflicting tests and list
+  them in the report. Stop and ask only for security or data-loss issues.
 - **Wording:** Use user-perspective terms, never call a passphrase "additional"
   (`web/src/lib/i18n/README.md`), and never append "(optional)" to fields
   revealed by a toggle.
@@ -83,7 +83,8 @@ Frontend application built with SvelteKit.
 
 - **Age sealing:** `contracts/age-format-v1.md` defines the wire format. Generate
   a fresh age identity per secret in `web/src/lib/crypto/age.ts`. Model A wraps
-  it with age scrypt (`web/src/lib/crypto/scrypt.worker.ts`) and sends a
+  it with the user-entered passphrase (age scrypt in
+  `web/src/lib/crypto/scrypt.worker.ts`) and sends a
   separate PBKDF2 access proof (`web/src/lib/crypto/access.ts`); Model B puts
   the identity in `#key=...`. Always use the library; never hand-roll
   encryption or chunking.

@@ -11,8 +11,9 @@ Entrypoint for the `flick` CLI client. Unlike `flick-api` and `flick-worker`,
 `flick` is a short-lived user process with no config file, database, or
 telemetry.
 
-- `main.go`: Flag parsing, terminal I/O, dispatch into `internal/flickcli`, and
-  output formatting. Do not add subdirectories here.
+- `main.go`: Flag parsing, terminal I/O (passphrase prompts, TTY detection,
+  exit codes), dispatch into `internal/flickcli`, and output rendering for
+  humans and `-json`. Do not add subdirectories here.
 - Keep encryption, HTTP calls, and share-link handling in `internal/clientcrypto`
   and `internal/flickcli`.
 
@@ -20,17 +21,17 @@ telemetry.
 
 - Use stdlib `flag` (no CLI framework). Commands: `send`, `open`, `request`,
   `submit`, `receive`, and `version`.
-- **Legacy aliases:** `cmd/flick/main.go:run` keeps `flick live` (`flick send
-  -live`) and `flick join` (`flick open <code>`) working, prints one stderr
-  deprecation line naming the new form, and lists them once at the bottom of
-  usage text.
+- **Legacy aliases:** `flick live` and `flick join` are the `cli/v0.3.0` names
+  for `flick send -live` and `flick open <code>`. `cmd/flick/main.go:run` keeps
+  both working, prints one stderr deprecation line naming the new form, and
+  lists them once at the bottom of usage text.
 - **Live send (`cmd/flick/main.go:sendLive`):** Streams via live transfer and
   refuses `-ttl`, `-passphrase`, `-generate-passphrase`, and `-share-url`,
-  which only a stored link uses. `-confirm` without `-live` is also refused. Confirmation uses interactive TTY input, `-confirm auto`
-  (first waiting row), or `-confirm <nnn>`. Without a terminal or `-confirm`,
-  fail before `/init` so no room is burned. Stdout prints only the 6-digit
-  code; stderr prints `<server>/#code=<code>` and
-  `flick open '<server>/#code=<code>'`.
+  which only a stored link uses. `-confirm` without `-live` is also refused.
+  Confirmation uses interactive TTY input, `-confirm auto` (first waiting row),
+  or `-confirm <nnn>`. Without a terminal or `-confirm`, fail before `/init` so
+  no room is burned. Stdout prints only the 6-digit code; stderr prints
+  `<server>/#code=<code>` and `flick open '<server>/#code=<code>'`.
 - **Open (`cmd/flick/main.go:runOpen`):** Accepts a share link, secret ID,
   6-digit live code (`305817` or `305-817`), or `<server>/#code=<code>`.
   `internal/flickcli/pipe.go:ParseLiveLink` routes live codes to
@@ -46,15 +47,18 @@ telemetry.
 
 - `cmd/flick/main.go:defaultAPIURL` stays `http://localhost:8080` (matching
   `DEFAULT_API_BASE_URL` in `web/src/lib/api/secrets.ts`). Never hardcode a
-  remote host in source; users set `FLICK_SERVER` or `-server` (the public demo
-  `https://flick.makana.cc/` in `README.md` is the only named domain exception).
-- **Legacy env/flag:** `cmd/flick/main.go:defaultServer` falls back to
-  `FLICK_URL` only when `FLICK_SERVER` is unset;
-  `cmd/flick/main.go:serverFlag.given` refuses
+  remote deployment host in source so third-party `go install` users do not
+  accidentally send secrets to someone else's server; users set `FLICK_SERVER`
+  or `-server` (the public demo `https://flick.makana.cc/` in `README.md` is
+  the only named domain exception).
+- **Legacy env/flag:** `-url` and `FLICK_URL` are the `cli/v0.3.0` names for
+  `-server` and `FLICK_SERVER` and keep working:
+  `cmd/flick/main.go:defaultServer` falls back to `FLICK_URL` only when
+  `FLICK_SERVER` is unset, and `cmd/flick/main.go:serverFlag.given` refuses
   `-server` and `-url` together.
 - `cmd/flick/main.go:normalizeServer` prepends `https://` when no scheme is
-  given (`flick.example`, `flick.example:8443`); plain `http://` must be
-  explicit.
+  given (`flick.example`, `flick.example:8443`), so a typed host never sends a
+  secret over plain HTTP; plain `http://` must be explicit.
 - `internal/flickcli/link.go:RequireSecureTransport` rejects `http://` to any
   host other than `localhost`, `*.localhost`, or a loopback IP, the hosts a
   browser treats as a secure context. It guards
@@ -81,5 +85,6 @@ handling, and add new input rules there.
 ## Releases
 
 `.github/workflows/release-cli.yml` builds binaries on `cli/v*` tags (separate
-from server `v*` image tags). Releases stamp `version` via
+from server `v*` image tags so a CLI release never republishes `flick-api`,
+`flick-worker`, and `flick-web`). Releases stamp `version` via
 `-ldflags "-X main.version=..."`; `go install` falls back to module build info.

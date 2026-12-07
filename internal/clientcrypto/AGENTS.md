@@ -40,15 +40,20 @@ This package is a second client of the wire format alongside
   (6,000,000), `KeyLengthBits`, `SaltBytes`, `AccessVerifierPurpose`, and
   `purpose\0passphrase` input material.
 - Use base64 on the wire and uppercase identity strings in URL fragments.
-- Change both Go and TypeScript sides in the same commit, or change neither.
-- Treat vectors and interop files as wire contracts, not snapshots. Never
-  regenerate a fixture to make a failing test pass; editing an existing vector
-  requires an explicit rationale in the PR body.
+- Change one parameter on either side and links created by one client stop
+  opening in the other: change both Go and TypeScript sides in the same commit,
+  or change neither.
+- Treat vectors and interop files as wire contracts, not snapshots. A failing
+  vector means the format moved and every link already in flight is affected;
+  never regenerate a fixture to make a failing test pass. Adding a vector is
+  fine; editing an existing vector requires an explicit rationale in the PR
+  body.
 
 ## Boundaries
 
 - Keep HTTP, file I/O, and flag parsing out of this package; callers own them.
-- Never import `internal/secrets`, `internal/storage`, or `internal/db`.
+- Never import `internal/secrets`, `internal/storage`, or `internal/db`; this is
+  client-side code and must not gain access the browser does not have.
 - Treat KDF parameters from the server as untrusted input and validate them
   with `ValidateKDF` before deriving (prevents downgrade or stall attacks).
 - Keep both the scrypt work-factor cap and unwrapped size cap in

@@ -92,7 +92,7 @@ decision log, or multi-step verification record.
 - Keep real OCI credentials, kubeconfig, admin tokens, production domains,
   database files, PVC dumps, and backup archives out of the repository. The sole
   named exception is the public demo URL in `README.md`, `README.ko.md`, and
-  `README.ja.md`.
+  `README.ja.md`, which is deliberately advertised.
 - Keep public manifests generic. Real production overlays belong outside this
   public repository until a private ops repository exists.
 
@@ -108,14 +108,15 @@ decision log, or multi-step verification record.
   they remove real duplication or stabilize a contract.
 - Update docs, contracts, and env examples alongside behavior changes. Do not
   let implementation drift away from the documented service boundaries.
-- Make every `AGENTS.md` statement explicit and self-contained. Name the exact file, symbol,
-  env var, command, or value with its path (e.g.
+- Make every `AGENTS.md` statement explicit and self-contained. Name the exact
+  file, symbol, env var, command, or value with its path (e.g.
   `internal/config/config.go:Load`, `FLICK_TRUSTED_PROXIES`,
-  `web/src/lib/crypto/access.ts:KDF_ITERATIONS`). Avoid implied context, "as
-  mentioned above" or "the above", bare pronouns ("this", "it", "that"
-  referring to another section), and asserted facts without a code or doc
-  reference. A reader landing in any directory must understand a statement
-  without reading another file.
+  `web/src/lib/crypto/access.ts:KDF_ITERATIONS`). Name every referent
+  explicitly; replace implied context, "as mentioned above" or "the above", and
+  bare cross-section pronouns ("this", "it", "that") with the exact file or
+  symbol, and back every asserted fact with a code or doc reference. A reader
+  landing in any directory must understand a statement without reading another
+  file.
 
 ## Web UI Accessibility and Layout Rules
 
@@ -147,7 +148,8 @@ decision log, or multi-step verification record.
     credential text" in `web/src/lib/components/OpenSecretPage.browser.mjs`).
 - **Enlarged text scaling (150% text size at 320px+ floor):** Layouts must hold
   at 150% text size at 320px or wider (`web/src/app.html` sets
-  `<meta name="text-scale" content="scale">`; browser tests simulate this with
+  `<meta name="text-scale" content="scale">`, so `rem` sizes follow the OS
+  text-size setting; browser tests simulate this with
   `document.documentElement.style.fontSize = '150%'`). The 200-character
   user-text rule keeps its own 360px floor.
   - Give `rem`-sized blocks inside narrow rows `min-w-0` or `max-w-full`. Use
