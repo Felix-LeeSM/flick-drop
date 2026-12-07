@@ -9,10 +9,11 @@ status: stable
 # One-time request links
 
 Status: request links use the age format (M13) across the API, schema, contract,
-and browser. The first version used RSA-OAEP and AES-GCM; that format is gone,
-and the API migration drops its rows (see "Ownership and implementation
-boundaries"). Send links follow `contracts/age-format-v1.md`; sender management
-follows `contracts/sender-management-v1.md`.
+and browser. The first version used RSA-OAEP and AES-GCM; that format is no
+longer supported (`internal/db/migrations.go:MigrateAPI`,
+`internal/db/requests.go:requestsTableSchema`). Send links follow
+`contracts/age-format-v1.md`; sender management follows
+`contracts/sender-management-v1.md`.
 
 ## Product and authority
 
@@ -422,12 +423,16 @@ current generation and attempt receipt/hash, immutable envelope, and storage ref
 inline payload table with cascading deletion. Keep payload-independent owner
 metadata only until the original deadline. The API alone writes these tables;
 the worker continues processing cleanup through existing internal interfaces.
-`internal/db/migrations.go` and `contracts/openapi.yaml` define the implemented
-schema and HTTP shapes. `internal/db/requests.go` drops a `requests` table that
-lacks `consumed_at`, with its payloads: such a table holds RSA-era submissions
-that no client can open any more. Objects those rows referenced are reclaimed by
-reconciliation. Request storage references, reservation deadlines, and
-independent reconciliation cursor/claims are API-owned.
+`internal/db/migrations.go:MigrateAPI` and `contracts/openapi.yaml` define the
+implemented schema and HTTP shapes.
+`internal/db/requests.go:requestsTableSchema` defines the current `requests`
+table with `consumed_at`, and
+`internal/db/requests.go:normalizeRequestsSchema` creates only its indexes and
+reconciliation tables without legacy RSA-era table drops or repair passes.
+Unreferenced objects under `managed/requests/` are reclaimed by reconciliation
+(`internal/requests/cleanup.go:Store.reconcileBackend`). Request storage
+references, reservation deadlines, and independent reconciliation cursor/claims
+are API-owned.
 
 Tests cover missing/cross-role tokens, substituted recipients, modified
 envelopes, duplicate/conflicting submits, parallel opens/revokes, expired
