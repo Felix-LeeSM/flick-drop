@@ -17,9 +17,11 @@ The server should never know the plaintext secret, passphrase, or derived key.
 ```
 
 The browser generates a fresh age identity per secret and encrypts payloads to
-it before upload; Model A wraps that identity with a key derived from a
-user-entered passphrase, and Model B carries it in the link fragment. The API, worker, PostgreSQL, NATS, Valkey, S3-compatible object storage, logs, and
-metrics handle ciphertext and safe metadata only.
+it before upload. Model A wraps that identity with a key derived from a
+user-entered passphrase, and Model B carries it in the link fragment.
+
+The API, worker, PostgreSQL, NATS, Valkey, S3-compatible object storage, logs,
+and metrics handle ciphertext and safe metadata only.
 
 For Model A, the browser also derives a separate access proof from the same
 user input with separate KDF parameters. The API stores only a hash of that proof. The proof
@@ -182,10 +184,10 @@ Security properties:
 - The browser checks the fragment identity before Open
   (`web/src/lib/components/OpenSecretPage.svelte` `isIntactKey`: the identity
   must parse, which checks its bech32 checksum and length), so a link that a
-  messenger cut or altered is refused without consuming the delivery. After a
-  consuming Open, the page reports either a dropped connection (reading the
-  response body failed, `watchTransport`) or a payload that could not be
-  decrypted; both tell the recipient to ask the sender to send again, because
+  messenger cut or altered is refused without consuming the delivery.
+- After a consuming Open, the page reports either a dropped connection (reading
+  the response body failed, `watchTransport`) or a payload that could not be
+  decrypted. Both tell the recipient to ask the sender to send again, because
   the delivery is gone.
 - Requires an honest-server assumption: a server that serves malicious client
   code could exfiltrate the fragment key from the browser. This is the
@@ -199,33 +201,38 @@ could decrypt the payload on open — breaking the core invariant.
 
 [Request links](request-links.md) define independent submission/retrieval
 tokens and standard age files encrypted to a per-request hybrid ML-KEM-768 +
-X25519 recipient. The public submission link cannot retrieve or decrypt
-content. The private retrieval link deliberately carries the requester's age
-identity in its fragment, with explicit custody and history-exposure guidance.
-The API keeps separate SHA-256 capability hashes, accepts only a canonical
-hybrid recipient and the version 2 envelope, checks the age header magic, and
-releases the ciphertext once through non-consuming authenticated metadata and
-an atomic consuming open. It cannot authenticate anything inside an age file;
-the requester's decryption does. The request ID and kind are not bound into the
-ciphertext: each request has its own identity, so a body cannot move to another
-request, but the server could relabel its kind, which changes only how the
-browser presents the bytes. HTTP spans contain only method, route template, and
-status; request bodies and Authorization are excluded. The browser checks that
-its identity's recipient matches owner metadata before Open, and keeps decrypted
-content and retry receipts only in memory. Large file reservations bind one
-generation, attempt token, immutable envelope, size, and ciphertext SHA-256.
-Finalize streams the upload into a pre-reserved server-only final key and
-accepts it only if the bytes it wrote match that length and checksum; a signed
-staging PUT cannot overwrite accepted content. The API rechecks reservation and
-original expiry at acceptance, and object read failures never consume.
-Generation exhaustion returns unavailable. Recurring request-prefix cleanup
-handles late writes even after capability metadata is gone.
+X25519 recipient. Their security properties are:
 
-If an optional requester note is attached, the requester browser encrypts it to a
-separate fresh hybrid age identity before `POST /api/requests` (`encrypted_note`,
-verified only by age header magic and deleted on open, revoke, or expiry) and
-places that memo identity in `#mk=` inside the submission fragment only. The
-server never sees the note plaintext or memo identity.
+- **Link custody:** The public submission link cannot retrieve or decrypt
+  content. The private retrieval link deliberately carries the requester's age
+  identity in its fragment, with explicit custody and history-exposure guidance.
+- **API validation and one-time release:** The API keeps separate SHA-256
+  capability hashes, accepts only a canonical hybrid recipient and the version 2
+  envelope, checks the age header magic, and releases the ciphertext once
+  through non-consuming authenticated metadata and an atomic consuming open.
+- **Authentication boundary:** The API cannot authenticate anything inside an
+  age file; the requester's decryption does. The request ID and kind are not
+  bound into the ciphertext: each request has its own identity, so a body cannot
+  move to another request, but the server could relabel its kind, which changes
+  only how the browser presents the bytes.
+- **Telemetry and client checks:** HTTP spans contain only method, route
+  template, and status; request bodies and `Authorization` are excluded. The
+  browser checks that its identity's recipient matches owner metadata before
+  Open, and keeps decrypted content and retry receipts only in memory.
+- **Large-file reservations and finalization:** Large file reservations bind one
+  generation, attempt token, immutable envelope, size, and ciphertext SHA-256.
+  Finalize streams the upload into a pre-reserved server-only final key and
+  accepts it only if the bytes it wrote match that length and checksum; a signed
+  staging PUT cannot overwrite accepted content. The API rechecks reservation
+  and original expiry at acceptance, and object read failures never consume.
+  Generation exhaustion returns unavailable. Recurring request-prefix cleanup
+  handles late writes even after capability metadata is gone.
+- **Optional requester note:** If an optional requester note is attached, the
+  requester browser encrypts it to a separate fresh hybrid age identity before
+  `POST /api/requests` (`encrypted_note`, verified only by age header magic and
+  deleted on open, revoke, or expiry) and places that memo identity in `#mk=`
+  inside the submission fragment only. The server never sees the note plaintext
+  or memo identity.
 
 ## Live Relay (Live Transfer)
 
@@ -257,16 +264,18 @@ one of two scopes:
   (`requestLimiter`, so rotating request IDs buys no fresh bucket), and the
   live relay's `/init`, `/join`, and `/status` use it.
 
-With `FLICK_VALKEY_ADDR` set, every API replica spends the same buckets: a
-Lua token bucket (`internal/httpapi/ratelimit.go` `tokenBucketScript`, timed
-by the Valkey server clock) runs on the key `rl:` + hex HMAC-SHA-256 of the
-limiter name and bucket key under `FLICK_RATELIMIT_KEY_SALT`, so Valkey never
-holds a raw client network, and each key expires after 2 minutes
-(`sharedBucketTTL`). A Valkey error or timeout (250 ms) fails open to the
-replica's own in-process bucket for the next 5 seconds
-(`sharedBucketRetryAfter`): limits keep holding per replica, so a client can
-get at most one budget per replica during an outage, and every such decision
-counts in `flick_ratelimit_fallback_total`.
+With `FLICK_VALKEY_ADDR` set, every API replica spends the same buckets, with
+an in-process fallback when Valkey fails:
+
+- A Lua token bucket (`internal/httpapi/ratelimit.go` `tokenBucketScript`, timed
+  by the Valkey server clock) runs on the key `rl:` + hex HMAC-SHA-256 of the
+  limiter name and bucket key under `FLICK_RATELIMIT_KEY_SALT`, so Valkey never
+  holds a raw client network; each key expires after 2 minutes
+  (`sharedBucketTTL`).
+- A Valkey error or timeout (250 ms) fails open to the replica's own in-process
+  bucket for the next 5 seconds (`sharedBucketRetryAfter`). Limits keep holding
+  per replica, so a client can get at most one budget per replica during an
+  outage, and every such decision counts in `flick_ratelimit_fallback_total`.
 
 ## Structured Credentials
 
@@ -311,26 +320,31 @@ Residual risks remain:
   The `flick` CLI (`cmd/flick`) does close this gap for its own users. It is
   installed once and the server cannot re-deliver it, so a server that turns
   malicious cannot swap out the code that holds the passphrase or the fragment
-  key. That protection is only as good as the install: it depends on the
-  binary being fetched from a release built by `.github/workflows/release-cli.yml`
-  from a commit already on `main`, and on the downloader checking `SHA256SUMS`.
-  The CLI carries its own copy of the client crypto in `internal/clientcrypto`,
-  which is a second implementation of the same wire format and is pinned to the
-  browser's by the shared golden vectors in
-  `tests/fixtures/client-crypto-vectors.json` — see that package's `AGENTS.md`
-  for why those vectors must not be regenerated to make a test pass.
-  Opened values stay off stdout by default: `flick open` reserves a 0600 file
-  (`internal/flickcli/open.go:reserveAutoDestination`) and prints only its
-  path, so decrypted secrets do not land in terminal scrollback or agent and
-  CI logs; `-reveal` (`cmd/flick/main.go:runOpen`) is the explicit opt-in for
-  stdout, and `-json` omits secret-field values unless paired with it
-  (`cmd/flick/main.go:reportOpenedResult`). A `-reveal` write that fails after
-  the secret was consumed rescues the payload to a 0600 file in the OS temp
-  directory (`cmd/flick/main.go:writeRescueFile`), never to stdout, so that
-  directory is where the plaintext then rests until it is moved or deleted.
-  The other stdout lines — a share or request link, a saved path, a live code
-  — end the command with exit 1 when stdout cannot take them
-  (`cmd/flick/main.go:printLine`).
+  key.
+
+  - **Install trust:** That protection is only as good as the install. It
+    depends on the binary being fetched from a release built by
+    `.github/workflows/release-cli.yml` from a commit already on `main`, and on
+    the downloader checking `SHA256SUMS`.
+  - **Crypto parity:** The CLI carries its own copy of the client crypto in
+    `internal/clientcrypto`, which is a second implementation of the same wire
+    format and is pinned to the browser's by the shared golden vectors in
+    `tests/fixtures/client-crypto-vectors.json` (see that package's `AGENTS.md`
+    for why those vectors must not be regenerated to make a test pass).
+  - **Default stdout safety:** Opened values stay off stdout by default.
+    `flick open` reserves a 0600 file
+    (`internal/flickcli/open.go:reserveAutoDestination`) and prints only its
+    path, so decrypted secrets do not land in terminal scrollback or agent and
+    CI logs. `-reveal` (`cmd/flick/main.go:runOpen`) is the explicit opt-in for
+    stdout, and `-json` omits secret-field values unless paired with it
+    (`cmd/flick/main.go:reportOpenedResult`).
+  - **Rescue file and stdout write failures:** A `-reveal` write that fails
+    after the secret was consumed rescues the payload to a 0600 file in the OS
+    temp directory (`cmd/flick/main.go:writeRescueFile`), never to stdout, so
+    that directory is where the plaintext then rests until it is moved or
+    deleted. The other stdout lines (a share or request link, a saved path, a
+    live code) end the command with exit 1 when stdout cannot take them
+    (`cmd/flick/main.go:printLine`).
 
 Runbooks must document checkpoint/vacuum and backup retention behavior. The
 product should communicate that Flick is ephemeral delivery, not guaranteed
@@ -470,19 +484,23 @@ rules are defined in [Advertising experiment](advertising-experiment.md).
 ## M8 Sender Management
 
 [Sender management v1](../../contracts/sender-management-v1.md) is the accepted
-design. #200 implements issuance and status; #201 implements cancellation and
-recurring object cleanup. `web/src/lib/components/ManageSecretPage.svelte` implements
-the #202 browser status/cancellation flow. New deliveries get an independent
-32-byte random management bearer; the API stores only its SHA-256 hash. The
-private management fragment never contains the recipient encryption key. Status
-and cancellation authority end at the original content expiry; neither operation
-returns content or grants decryption. Initial recipient-link sharing uses a
-browser-memory handoff. Refresh or a different device offers status/cancellation
-only, with no recipient-link recovery. Because leaving loses that in-memory link
-for good, `ManageSecretPage.svelte` warns through SvelteKit `beforeNavigate`
-(the browser's unload prompt on reload or close, a confirm on in-app links)
-until the sender copies, shares, or shows the recipient link as a QR code; the
-warning keeps the link in memory and never persists it.
+and implemented design: the API implements issuance, status, cancellation, and
+recurring object cleanup, and `web/src/lib/components/ManageSecretPage.svelte`
+implements the browser status and cancellation flow. Its security properties
+are:
+
+- **Token and authority bounds:** New deliveries get an independent 32-byte
+  random management bearer; the API stores only its SHA-256 hash. The private
+  management fragment never contains the recipient encryption key. Status and
+  cancellation authority end at the original content expiry; neither operation
+  returns content or grants decryption.
+- **In-memory recipient-link handoff:** Initial recipient-link sharing uses a
+  browser-memory handoff. Refresh or a different device offers status and
+  cancellation only, with no recipient-link recovery. Because leaving loses that
+  in-memory link for good, `ManageSecretPage.svelte` warns through SvelteKit
+  `beforeNavigate` (the browser's unload prompt on reload or close, a confirm on
+  in-app links) until the sender copies, shares, or shows the recipient link as
+  a QR code; the warning keeps the link in memory and never persists it.
 
 A committed one-time open is a release decision, not evidence of a human read.
 Opened means forgotten: the open transaction deletes the secret and its
