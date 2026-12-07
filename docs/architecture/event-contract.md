@@ -79,8 +79,7 @@ invalid, and workers from that era reject the new names. The
 the upgrade. The upgrade drops legacy pending claims
 (`internal/db/storage_backends.go:retireLegacyStorageBackendChecks`), so
 reconciliation re-lists a managed object whose delete job was lost this way
-and queues a fresh job under the new backend name. The JSON schema is
-`contracts/events/job.schema.json`.
+and queues a fresh job under the new backend name.
 
 ## Outbox
 
@@ -174,34 +173,37 @@ state transition. Request scans use reason `orphan` and independent per-backend
 `request_reconciliation_cursor_v2`/`request_reconciliation_pending_v2` tables
 (`internal/requests/cleanup.go`); the event JSON shape does not change.
 
-`internal/worker/store.go` claims each attempt for one minute, measured from
-`job_receipts.updated_at`. A delivery during that lease retries without invoking
-the handler or acknowledging the job. After the lease expires, the next delivery
-closes the interrupted attempt and claims a new one in the same transaction.
-This recovers persisted receipts after a crash without resetting live work when
-another worker process starts during a rolling deployment. Receipt state still
-fences late completion by attempt number. Workers sharing a database must use
-the same clock; scaling across separate worker databases remains unsupported.
+Lease, timeout, retry, and dead-letter rules:
 
-`internal/worker/processor.go` gives each handler a 30-second context deadline,
-leaving the rest of the lease for cancellation and receipt persistence. Handlers
-must honor that context and remain idempotent: a crash after deletion but before
-completion can repeat a deletion. Shutdown cancellation leaves the receipt for
-lease recovery. Expired attempts are recorded as `failed` with a NULL `error`,
-which distinguishes an unknown outcome from a reported handler failure.
-
-Three recorded handler failures dead-letter a job. Interruptions, active
-duplicates, and receipt-storage errors do not spend that budget. JetStream
-delivery is unlimited because the broker cannot distinguish those cases from
-handler failures. A permanent worker-database failure therefore needs operator
-intervention; it cannot silently exhaust broker delivery and hide cleanup.
-
-Recording a failure, checking its budget, and writing a terminal receipt/dead
-letter happen in one transaction, fenced by the current attempt number. A failed
-dead-letter write rolls back the attempt failure too. Before starting a retry, the worker
-also checks persisted failures: a receipt left by an older worker after its
-third failure becomes dead-lettered without another handler call. An existing
-live processing lease still expires before recovery can change its receipt.
+- **One-minute attempt lease and fencing:** `internal/worker/store.go` claims
+  each attempt for one minute, measured from `job_receipts.updated_at`. A
+  delivery during that lease retries without invoking the handler or
+  acknowledging the job. After the lease expires, the next delivery closes the
+  interrupted attempt and claims a new one in the same transaction. This
+  recovers persisted receipts after a crash without resetting live work when
+  another worker process starts during a rolling deployment. Receipt state still
+  fences late completion by attempt number. Workers sharing a database must use
+  the same clock; scaling across separate worker databases remains unsupported.
+- **30-second handler deadline:** `internal/worker/processor.go` gives each
+  handler a 30-second context deadline, leaving the rest of the lease for
+  cancellation and receipt persistence. Handlers must honor that context and
+  remain idempotent: a crash after deletion but before completion can repeat a
+  deletion. Shutdown cancellation leaves the receipt for lease recovery.
+  Expired attempts are recorded as `failed` with a NULL `error`, which
+  distinguishes an unknown outcome from a reported handler failure.
+- **Failure budget:** Three recorded handler failures dead-letter a job.
+  Interruptions, active duplicates, and receipt-storage errors do not spend that
+  budget. JetStream delivery is unlimited because the broker cannot distinguish
+  those cases from handler failures. A permanent worker-database failure
+  therefore needs operator intervention; it cannot silently exhaust broker
+  delivery and hide cleanup.
+- **Atomic dead-lettering:** Recording a failure, checking its budget, and
+  writing a terminal receipt/dead letter happen in one transaction, fenced by
+  the current attempt number. A failed dead-letter write rolls back the attempt
+  failure too. Before starting a retry, the worker also checks persisted
+  failures: a receipt left by an older worker after its third failure becomes
+  dead-lettered without another handler call. An existing live processing lease
+  still expires before recovery can change its receipt.
 
 For receipts or messages stranded by an older release, see
 [worker cleanup recovery](../runbook/worker-recovery.md).
@@ -241,8 +243,8 @@ if an object remains or appears later. A stale acknowledgement cannot remove a
 newer claim. A dead-letter receipt still records failure; it does not prove erasure.
 
 For an upgrade, replace **all** workers with the acknowledgement-capable version
-supporting **both namespaces** before enabling the new API scanner. A #201
-worker supports the sender prefix only and must also be replaced for request
+supporting **both namespaces** before enabling the new API scanner. An older
+worker that supports the sender prefix only must also be replaced for request
 reconciliation. Wait for every old worker pod to disappear,
 including terminating pods; Deployment rollout readiness alone is insufficient.
 An old worker can DELETE and NATS Ack without releasing the API claim. If a late
