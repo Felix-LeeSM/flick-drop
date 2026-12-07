@@ -42,7 +42,7 @@ Local development setup:
 | `FLICK_DATABASE_URL` | Required PostgreSQL DSN for the API-owned `flick_api` database as the least-privilege `flick_api` role (`pgx/v5/stdlib`, `CGO_ENABLED=0`). API fails fast if unset and has no local file fallback. Local defaults match `compose.yaml` + `scripts/dev/postgres-init.sql`, and `scripts/dev/up.sh` exports them. Kubernetes `deploy/base/api.yaml` builds it from `Secret/flick-db-api` `password`, which must be URL-safe, so the API pod never holds the worker's credentials. |
 | `FLICK_VALKEY_ADDR` | Valkey `host:port` for the shared rate limiter and live-transfer rendezvous (`internal/httpapi/ratelimit.go`, `internal/piperelay/`). Empty falls back to per-process rate limiting and makes `/api/pipe/*` return `503`. |
 | `FLICK_RATELIMIT_KEY_SALT` | Secret salt mixed (HMAC-SHA-256) into Valkey rate-limit keys, live-transfer room keys, and client hashes so Valkey never stores raw client networks or 6-digit codes. Required when `FLICK_VALKEY_ADDR` is set and shared across all replicas; rotating it resets active buckets and orphans in-flight live rooms (up to 3 minutes). |
-| `FLICK_INTERNAL_HTTP_PORT` | Port for the API live-transfer stream listener (`/internal/pipe/stream/{roomID}`, `internal/piperelay/stream.go`), identical across replicas. Default `8081` (`1..65535`). Runs whenever live transfer is enabled, binds only `FLICK_POD_IP` (`127.0.0.1` outside k8s), requires `FLICK_INTERNAL_TOKEN` and the stream's one-time secret, and must stay unreachable from outside the cluster or host. |
+| `FLICK_INTERNAL_HTTP_PORT` | Port for the API live-transfer stream listener (`/internal/pipe/stream/{roomID}`, `internal/piperelay/stream.go`), identical across replicas: a sender's replica dials the receiver's replica on it. Default `8081` (`1..65535`). Runs whenever live transfer is enabled, binds only `FLICK_POD_IP` (`127.0.0.1` outside k8s), requires `FLICK_INTERNAL_TOKEN` and the stream's one-time secret, and must stay unreachable from outside the cluster or host. |
 | `FLICK_POD_IP` | IP literal advertised in Valkey for this replica's stream listener, injected from Kubernetes Downward API (`status.podIP`). Empty advertises `127.0.0.1`; hostnames fail startup. |
 | `FLICK_PAYLOAD_INLINE_MAX_BYTES` | Maximum age file size stored inline in `secret_payloads.ciphertext` (`bytea`). Minimum is an empty age file (`4128` bytes, `secrets.MaxCiphertextBytes(0)`); smaller values fail startup. `/api/config` and client fallbacks advertise the largest plaintext that fits (`secrets.MaxPlaintextBytes`, `1044208` for the 1 MiB default). |
 | `FLICK_MAX_FILE_BYTES` | Pre-encryption upload hard limit in bytes (S3 cap adds age overhead via `secrets.MaxCiphertextBytes`). When `FLICK_STORAGE_BACKENDS` is empty, `/api/config` advertises the inline plaintext limit instead. Raising this also requires keeping `deploy/base/api.yaml`'s `/tmp` `emptyDir` `sizeLimit` at least twice the age size, or a full spool evicts the pod. |
@@ -54,7 +54,7 @@ Local development setup:
 | `FLICK_CREATE_RATE_PER_MIN` | Per-minute limit per client network (IPv4 or IPv6 `/64`) for `POST /api/secrets` (including presigned uploads), `POST /api/requests`, and `/api/pipe/init`, each in its own bucket. |
 | `FLICK_REAPER_INTERVAL_SECONDS` | Seconds between expiration-reaper sweeps of expired and orphan secrets in `flick_api`. |
 | `FLICK_REAPER_BATCH_SIZE` | Maximum secrets reclaimed per reaper tick. |
-| `FLICK_PIPE_RELAY_ENABLED` | Enables live pipe relay endpoints (`true`/`false`, default `true`). Also requires `FLICK_VALKEY_ADDR`, `FLICK_RATELIMIT_KEY_SALT`, and non-empty `FLICK_INTERNAL_TOKEN`; without Valkey, `/api/pipe/*` returns `503`. |
+| `FLICK_PIPE_RELAY_ENABLED` | Enables live pipe relay endpoints (`true`/`false`, default `true`). Also requires `FLICK_VALKEY_ADDR` (and therefore `FLICK_RATELIMIT_KEY_SALT`, which keys its Valkey rooms) and a non-empty `FLICK_INTERNAL_TOKEN`; without Valkey, the API logs that live transfer is disabled and `/api/pipe/*` returns `503`. |
 | `FLICK_PIPE_MAX_CONCURRENT` | Maximum concurrent live pipe rendezvous sessions across all API replicas in Valkey (default `100`). |
 | `FLICK_TRUSTED_PROXIES` | Comma-separated CIDRs trusted to set `X-Forwarded-For`. Empty uses direct peer IP only. |
 
@@ -84,10 +84,10 @@ create/drop temporary schemas per run.
 ## Valkey
 
 Valkey (`valkey/valkey:8.1-alpine`) is the non-persistent shared state tier,
-run with `--save "" --appendonly no` so nothing writes to disk. It stores only
-HMAC-SHA-256 rate-limit buckets (TTL at most 10 minutes) and live-transfer
-rendezvous metadata (room state, Pub/Sub signals, poll leases); ciphertext
-never enters Valkey (`security-model.md`).
+always run with `--save "" --appendonly no` so nothing writes to disk. It
+stores only HMAC-SHA-256 rate-limit buckets (TTL at most 10 minutes) and
+live-transfer rendezvous metadata (room state, Pub/Sub signals, poll leases);
+ciphertext never enters Valkey (`security-model.md`).
 
 A Valkey outage never fails `/readyz` (which checks PostgreSQL and NATS only):
 rate limiting falls back to per-process memory and only `/api/pipe/*` returns
@@ -106,14 +106,15 @@ rate limiting falls back to per-process memory and only `/api/pipe/*` returns
 
 The optional public-guide sponsor is build-time repository config in
 `web/src/lib/components/sponsor.ts` (`SPONSOR = null` disables it), not an
-environment variable. See [advertising-experiment.md](advertising-experiment.md).
+environment variable or remote configuration endpoint. See
+[advertising-experiment.md](advertising-experiment.md).
 
 Container-start runtime environment for the nginx web container (distinct from
 build-time `PUBLIC_FLICK_*` vars):
 
 | Variable | Purpose |
 | --- | --- |
-| `FLICK_CSP_CONNECT_SRC` | Extra space-separated origins appended to CSP `connect-src` (beyond `'self'`). Empty by default when `FLICK_STORAGE_BACKENDS` is empty. When object storage is enabled, list every backend's `FLICK_STORAGE_<NAME>_ENDPOINT` origin (`scheme://host[:port]`) so direct browser presigned uploads pass CSP. Rendered into nginx by `envsubst`. |
+| `FLICK_CSP_CONNECT_SRC` | Extra space-separated origins appended to CSP `connect-src` (beyond `'self'`). Empty by default — correct when `FLICK_STORAGE_BACKENDS` is empty. When object storage is enabled, list every backend's `FLICK_STORAGE_<NAME>_ENDPOINT` origin (`scheme://host[:port]`) so direct browser presigned uploads pass CSP. Rendered into nginx by `envsubst`. |
 
 ## CLI
 
@@ -145,25 +146,28 @@ value is missing:
 | `FLICK_STORAGE_<NAME>_ACCESS_KEY_ID` | Static access key ID (required). |
 | `FLICK_STORAGE_<NAME>_SECRET_ACCESS_KEY` | Static secret access key (required). |
 | `FLICK_STORAGE_<NAME>_PATH_STYLE` | `true` (default) for path-style addressing (MinIO, OCI, R2); `false` for virtual-host style. |
-| `FLICK_STORAGE_<NAME>_MAX_TOTAL_BYTES` | Soft per-backend byte ceiling aggregated from `flick_api` (`db.StorageObjectBytes`). Default `0` (unlimited) is valid only for a single backend; multi-backend configs require positive ceilings. New objects pick a fitting backend weighted by remaining headroom (`storage.Registry.Choose`), returning `503 storage_full` when none fits. Set below provider hard caps (e.g. `18000000000` for OCI 20 GB Free Tier, `9000000000` for R2 10 GB free tier). |
+| `FLICK_STORAGE_<NAME>_MAX_TOTAL_BYTES` | Soft per-backend byte ceiling aggregated from `flick_api` (`db.StorageObjectBytes`). Default `0` (unlimited) is valid only for a single backend; multi-backend configs require positive ceilings. New objects go to a fitting backend chosen at random weighted by remaining headroom (`storage.Registry.Choose`), returning `503 storage_full` when none fits. The check is check-then-act, so concurrent placements can transiently overshoot (see `storage-model.md`). Set below provider hard caps (for example `18000000000` for OCI 20 GB Free Tier, `9000000000` for R2 10 GB free tier). |
 
 ### Backend Naming and Permissions
 
 - **Stable names:** Each backend name is stored in `storage_backend` rows and
-  delete job payloads (`event-contract.md`). Never remove a backend name while
-  objects remain on it; missing names cause opens, cleanup, and reconciliation to
-  fail rather than hit the wrong bucket.
+  delete job payloads (`event-contract.md`). Never remove or rename a backend
+  name while objects remain on it; missing names cause opens, cleanup, and
+  reconciliation to fail rather than hit the wrong bucket.
 - **Rejected legacy variables:** `flick-api` and `flick-worker` fail startup if
   any legacy variable (`FLICK_STORAGE_LARGE_BACKEND`, `FLICK_S3_*`,
   `FLICK_R2_*`) is non-empty (`internal/config/config.go:legacyStorageEnv`).
   See [storage backend rename runbook](../runbook/storage-backend-rename.md).
 - **Required IAM permissions:**
   - `flick-api`: Presigned PUT signing, `GetObject` (opens and staging copy),
-    `PutObject` (verified request finalize), and `ListObjectsV2` on
-    `managed/secrets/` and `managed/requests/` for reconciliation.
-  - `flick-worker`: `DeleteObject` on every configured backend.
+    `PutObject` (verified request finalize), and `ListObjectsV2` on the
+    exclusive `managed/secrets/` and `managed/requests/` prefixes for
+    reconciliation.
+  - `flick-worker`: `DeleteObject` on every configured backend, so it receives
+    every backend's credentials.
 - No startup permission probe runs; listing failures are logged and retried by
   the reaper without blocking uploads or opens. Versioning, retention locks,
-  replication, and backups are operator-owned. For providers without hard spend
-  caps (such as R2), `FLICK_STORAGE_<NAME>_MAX_TOTAL_BYTES` is the primary
-  ceiling.
+  replication, and backups are operator-owned; listing only reconciles current
+  objects. For providers without a hard spend cap (R2 budget alerts are
+  notification-only), `FLICK_STORAGE_<NAME>_MAX_TOTAL_BYTES` is the primary
+  enforcement ceiling.
