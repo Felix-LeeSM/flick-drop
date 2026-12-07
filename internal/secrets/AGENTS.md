@@ -73,6 +73,7 @@ concurrent final attempt locked it. After `store.go:maxFailedAccessAttempts`
 
 ## Directory Structure
 
+- Keep lifecycle flows readable and close together.
 - `store.go`: Create, open, consume, and large-secret SQL and types.
 - `reaper.go`: Expiry and orphan reclaim.
 - `errors.go`: Sentinel errors.
@@ -83,13 +84,15 @@ concurrent final attempt locked it. After `store.go:maxFailedAccessAttempts`
   Opened secrets keep no outcome; the management row is deleted at open and
   `opened` is never written.
 - `management.go:Revoke`: Authenticates and commits cancellation with payload
-  deletion and the object-delete outbox record. A failed `COMMIT` aborts
-  server-side and `database/sql` returns the connection to the pool. If a
-  concurrent open, lockout, or revoke commits first (no row or 0 deleted rows),
-  `Revoke` re-reads via `management.go:Store.management` and responds as if the
-  winner committed first: opened returns `management.go:ErrManagementUnavailable`
-  (404), locked returns `management.go:ErrNotCancellable`, and cancelled
-  returns idempotent cancelled status (`contracts/sender-management-v1.md`).
+  deletion and the required object-delete outbox record. A failed `COMMIT`
+  aborts server-side and `database/sql` returns the connection to the pool, so
+  no manual rollback runs. If
+  a concurrent open, lockout, or revoke commits first (no row or 0 deleted
+  rows), `Revoke` re-reads via `management.go:Store.management` and responds as
+  if the winner committed first: opened returns
+  `management.go:ErrManagementUnavailable` (the unknown-ID 404), locked returns
+  `management.go:ErrNotCancellable`, and cancelled returns idempotent cancelled
+  status (`contracts/sender-management-v1.md`).
 - `reconciliation.go:Reaper.ReconcileOnce`: Scans only `managed/secrets/`
   (`management.go:managedObjectPrefix`) per configured backend with a
   per-backend cursor, protects live rows, and commits the generation-fenced
@@ -102,7 +105,8 @@ concurrent final attempt locked it. After `store.go:maxFailedAccessAttempts`
 - Assume the server never knows plaintext, passphrases, or derived keys.
 - Share links expose only secret IDs.
 - `Finalize` must guard the pending-to-active flip against reaper races:
-  require `reclaim_enqueued_at is null`. If 0 rows update,
+  require `reclaim_enqueued_at is null`. 0 affected rows means the row was
+  reaped or claimed for reclaim, or another replica already finalized it, so
   `store.go:Store.activateSecretTx` re-reads the row and treats already-active
   as idempotent success (no byte recount) and missing rows as
   `errors.go:ErrNotFound`. Neither `OpenTx` nor `Finalize` holds a row lock

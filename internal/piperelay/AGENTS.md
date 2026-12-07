@@ -59,10 +59,10 @@ protocol, Valkey schema, presence-lease, and pod-to-pod stream details live in
 - **Idle pruning and explicit leave:** `Coordinator.pruneIdle` drops waiting
   connections whose lease expired without declining or burning the room.
   `Coordinator.Leave` (`POST /api/pipe/leave`, authorized by connection ID)
-  drops a waiting connection immediately on receiver exit, returns `ErrNotFound`
-  for unknown connection IDs (identical to unknown codes so unthrottled calls
-  leak no live codes), and returns `ErrNotPending` if already declined, chosen,
-  not chosen, or receiving.
+  drops a waiting connection immediately on receiver exit, blocks nothing,
+  returns `ErrNotFound` for unknown connection IDs (identical to unknown codes
+  so unthrottled calls leak no live codes), and returns `ErrNotPending` if
+  already declined, chosen, not chosen, or receiving.
 - **Residual risk:** A holder of the 6-digit code who keeps polling `Status`
   retains slots up to `MaxPendingPerNetwork` per network; the sender can
   `Decline` them. A replica killed without `SIGTERM` leaves open `Status` calls
@@ -80,7 +80,8 @@ protocol, Valkey schema, presence-lease, and pod-to-pod stream details live in
   `Cancel`, the chosen receiver disconnecting before stream start (or missing
   `Receive` within `defaultPresenceTimeout`, 10 s), or the 3-minute
   `defaultTTL`. Late, extra, declined, idle, room-full (`MaxPendingConnections`,
-  10), or network-full (`MaxPendingPerNetwork`, 3) receivers never burn a room.
+  10), or network-full (`MaxPendingPerNetwork`, 3) receivers never end or burn
+  a room.
 - **Active streams:** Once streaming starts, `Cancel` (`ErrStreaming`) and
   `defaultTTL` never cut it. Only stream failure, peer disconnect,
   `MaxTransferDuration` (10 min), or a replica shutdown exceeding

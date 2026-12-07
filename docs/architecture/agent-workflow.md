@@ -140,8 +140,9 @@ remove and re-apply `review:approved`.
 
 - Implemented by `.github/workflows/review-gate.yml` and
   `scripts/ci/review-gate.sh`.
-- Triggers on `pull_request` while checking out only the base commit so
-  untrusted PR head code is never built or executed.
+- Triggers on `pull_request` (rather than `pull_request_target`, which began
+  failing at startup after a GitHub incident) while checking out only the base
+  commit so untrusted PR head code is never built or executed.
 - Validates only GitHub metadata (title, body, milestone, labels, changed
   paths, PR size, label event timestamp, review comment timestamp) and
   publishes the required `Review gate` commit status to the PR head SHA.
@@ -173,7 +174,8 @@ remove and re-apply `review:approved`.
   then `POST /repos/{owner}/{repo}/issues/{n}/labels`, and verify the returned
   label list.
 - **Reading gate failures:** The job summary shows only script errors. Inspect
-  the actual failing check with `gh run view <run> --log | rg review-gate`.
+  the actual failing check with `gh run view <run> --log | rg review-gate` to
+  tell a real validation failure from a label/comment timing race.
 - **Stacked PR auto-closed as "merged":** A PR targeting a feature branch is
   marked merged by GitHub if its head commit is pushed directly into that base
   branch, leaving nothing on `main`. Check remote branch names with

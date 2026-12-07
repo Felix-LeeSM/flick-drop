@@ -167,7 +167,7 @@ PVC with 7-day retention enforced by the compactor (`retention_period: 168h`,
 `retention_enabled: true`). Do not remove the retention flags or the PVC will
 grow without bound.
 
-Loki is ClusterIP-only and read by Grafana. Inspect directly with:
+Loki is ClusterIP-only, and Grafana is the only reader. Inspect directly with:
 
 ```sh
 kubectl -n flick port-forward service/loki 13100:3100
@@ -293,7 +293,7 @@ IPs to `kube_pod_info`.
   image runs `bash -e`, an unreachable `grafana.com` crash-loops Grafana. The
   plugin ID is intentionally unpinned because `grafana.com` publishes no version
   history for it and a `@version` suffix returns `404: Plugin not found` and
-  crash-loops the pod (#372). The unpinned ID installs the catalog's latest
+  crash-loops the pod. The unpinned ID installs the catalog's latest
   version, which the dashboards are built against. Other panels do not depend
   on it.
 - **Datasources, auth, and storage:** `vmsingle` and `loki` datasources are

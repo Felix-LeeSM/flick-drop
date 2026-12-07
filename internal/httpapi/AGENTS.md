@@ -18,7 +18,8 @@ public and internal API endpoints.
 - Handlers must never execute SQL directly, run migrations, configure NATS
   streams, or call object-storage SDK logic.
 - `internal/httpapi/router.go:Server` holds the API `*sql.DB` for three narrow
-  purposes only:
+  purposes only (two secret handlers own a transaction boundary that spans two
+  packages):
   - `readyz` pings the database.
   - `internal/httpapi/secrets.go:Server.openAndCommit` opens a `BeginTx`
     transaction and passes `*sql.Tx` to `secrets.Store.OpenTx`.

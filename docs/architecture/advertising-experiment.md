@@ -12,8 +12,8 @@ Flick is a free, ephemeral delivery tool. Any sponsorship or advertising must
 preserve the encryption boundary and never require an extra click before
 creating or opening a link.
 
-M10 (#208–#210) is implemented: the public guides (`/guides/`, #209) and the
-static sponsor slot (`SponsorSlot.svelte`, #210) ship with the sponsor disabled
+M10 is implemented: the public guides (`/guides/`) and the static sponsor slot
+(`SponsorSlot.svelte`) ship with the sponsor disabled
 (`SPONSOR = null` in `web/src/lib/components/sponsor.ts`). No advertiser,
 ad-network approval, traffic baseline, or revenue result is established, and
 the measurement plan below has not started.
@@ -146,24 +146,31 @@ Review weekly and at day 28:
   investigate if daily app 5xx rate exceeds both `2x` baseline and
   `baseline + 1 percentage point` on at least 100 requests.
 - **Day 28 default:** Disable any unprofitable or unmeasurable placement unless
-  a concrete revision and new end date are recorded.
+  a concrete revision and new end date are recorded. Never silently extend the
+  experiment.
 
 Page RPM is `(revenue / ad-bearing page views) * 1000`
 ([Google definition](https://support.google.com/adsense/answer/112030?hl=en)).
 App creations, private-link opens, and ad-free guide views are excluded from
 the denominator. Flat sponsor payments can be reported directly without RPM.
 For illustration only: 10,000 eligible views at $2 RPM yield $20 gross; $15 in
-service spend leaves $5 before support, fees, and tax.
+service spend leaves $5 before support, fees, and tax. The assumed $2 is not a
+benchmark or a revenue forecast.
 
 ## Verification
 
-Run `pnpm --dir web test:sponsor` against a built site (`FLICK_WEB_URL`) with
-the default disabled config. To verify an enabled fixture locally:
+For guide and sponsor releases, verify wide and narrow guide layouts, keyboard
+access, ordinary tool navigation, and the default disabled sponsor
+configuration. Run `pnpm --dir web test:sponsor` against a built site
+(`FLICK_WEB_URL`) with the default disabled config. To verify an enabled
+fixture locally:
 
 1. Temporarily set `SPONSOR` to
    `{ name: 'Synthetic sponsor', description: 'Test placement only.', url: 'https://sponsor.example.test/' }`.
 2. Rebuild the isolated site and run `FLICK_SPONSOR_TEST_ENABLED=1 pnpm --dir web test:sponsor`.
-3. Confirm no remote creative or tracking requests fire, outgoing links send no
-   referrer or opener, sensitive routes render no sponsor, and CSP is
-   unchanged.
-4. Restore `SPONSOR = null` before committing.
+3. Confirm no remote creative or tracking requests fire, outgoing links carry
+   no app identifiers and send no referrer or opener, sensitive routes render
+   no sponsor, and CSP is unchanged.
+4. Restore `SPONSOR = null` before committing; never ship a fixture as a real
+   agreement. Provider approval, actual traffic, and actual financial results
+   remain separate external inputs, not software test outcomes.
