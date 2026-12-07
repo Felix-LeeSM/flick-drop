@@ -146,7 +146,7 @@ value is missing:
 | `FLICK_STORAGE_<NAME>_ACCESS_KEY_ID` | Static access key ID (required). |
 | `FLICK_STORAGE_<NAME>_SECRET_ACCESS_KEY` | Static secret access key (required). |
 | `FLICK_STORAGE_<NAME>_PATH_STYLE` | `true` (default) for path-style addressing (MinIO, OCI, R2); `false` for virtual-host style. |
-| `FLICK_STORAGE_<NAME>_MAX_TOTAL_BYTES` | Soft per-backend byte ceiling aggregated from `flick_api` (`db.StorageObjectBytes`). Default `0` (unlimited) is valid only for a single backend; multi-backend configs require positive ceilings. New objects go to a fitting backend chosen at random weighted by remaining headroom (`storage.Registry.Choose`), returning `503 storage_full` when none fits. The check is check-then-act, so concurrent placements can transiently overshoot (see `storage-model.md`). Set below provider hard caps (for example `18000000000` for OCI 20 GB Free Tier, `9000000000` for R2 10 GB free tier). |
+| `FLICK_STORAGE_<NAME>_MAX_TOTAL_BYTES` | Soft per-backend byte ceiling aggregated from `flick_api` (`db.StorageObjectBytes`). Default `0` (unlimited) is valid only for a single backend; multi-backend configs require positive ceilings. New objects go to a fitting backend chosen at random weighted by remaining headroom (`storage.Registry.Choose`), returning `503 storage_full` when none fits. The check is check-then-act, so concurrent placements can transiently overshoot (see `storage-model.md`). Set below provider hard caps (for example `18000000000`, 90 percent of OCI Always Free 20 GB, or `9000000000`, 90 percent of R2 free 10 GB). |
 
 ### Backend Naming and Permissions
 
