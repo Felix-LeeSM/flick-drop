@@ -8,12 +8,11 @@ status: stable
 
 # One-time request links
 
-Status: request links use the age format (M13). #288 moved the API, schema and
-contract; #289 moved the browser. The first version (#203–#207) used RSA-OAEP
-and AES-GCM; that format is gone, and the API migration drops its rows (see
-"Ownership and implementation boundaries"). Send links follow
-`contracts/age-format-v1.md`; sender management follows the separate #199
-contract.
+Status: request links use the age format (M13) across the API, schema, contract,
+and browser. The first version used RSA-OAEP and AES-GCM; that format is gone,
+and the API migration drops its rows (see "Ownership and implementation
+boundaries"). Send links follow `contracts/age-format-v1.md`; sender management
+follows `contracts/sender-management-v1.md`.
 
 ## Product and authority
 
@@ -133,53 +132,55 @@ identity is checked like a Model B `#key=` fragment
 
 ## Browser flow (#206, #207 and #289)
 
-`/request` creates a request; `/r/{id}` submits text, one file, or a structured
-credential (serialized as `FLCR1:` text, so its request kind stays `text`);
-`/r/{id}/receive` checks requester status, cancels, or opens once. The main send
-page links to request creation.
-`web/src/lib/api/requests.ts` sends only the selected capability in Authorization,
-uses empty bodies for Open/revoke, and snapshots each encrypted submission body
-with its generation and random attempt token for exact retries.
-
-`web/src/lib/state/request-links.ts` parses role-specific fragments and holds one
-transient submission-link handoff. Only submission links get native Share and QR
-controls. The private retrieval link has a separate copy action and explicitly
-warns about key loss, browser history/sync, clipboard managers, and screenshots.
-A private link without its identity still permits status/cancellation; it cannot
-enable Open. The full private link supports reload and another device, but cannot
-recover the separate submission link or a consumed response.
-
-Owner polling starts at ten seconds, runs only while visible, backs off to at most
-120 seconds on failures, and stops at terminal states or expiry. Cancellation
-refreshes status before confirmation and reads server status after a 409 race.
-An unknown Open result never triggers another Open. Explicit 429/503 rejections
-allow another user-triggered Open; the API contract says neither consumes content.
-The requester verifies the actual `/api/config` limits before enabling Open;
-failed or malformed configuration cannot silently substitute a smaller default
-and consume a file that the browser would then reject. Plaintext and file object
-URLs are cleared when leaving or reaching known expiry. A persisted `pageshow`
-reloads cleared request pages without replaying Open or submission. The submission
-page explains that its previous in-memory attempt was discarded.
-
-Submitters check the fragment fingerprint before encryption and verify configured
-limits before submitting. Files use the advertised `maxFileBytes`, which the API
-already clamps to the inline allowance when object storage is disabled.
-`payloadInlineMaxBytes` is the plaintext allowance after age overhead (1,044,208
-by default); text and files within it use the inline path. The API accepts a
-large upload of any file size, so a file never gets stranded between the two
-paths. Larger files keep an immutable ciphertext Blob, checksum and attempt
-snapshot, reserve an upload, PUT the ciphertext with byte progress, and
-finalize. A complete PUT is not acceptance. Only a successful submit/finalize or
-matching accepted receipt confirms acceptance.
-
-After an unknown response, the user checks the same attempt and can explicitly
-retry its exact encrypted bytes. Cancellation must abandon that reservation and
-confirm a new generation before offering a new submission. If the reservation
-response was lost, cancellation first resolves the same immutable reservation;
-it cannot assume that aborting an HTTP request removed server state. An expired
-upload instruction must be abandoned before a new attempt. Leaving/reloading
-discards the retry receipt. No identity, plaintext, or filename is written to
-browser storage, Svelte navigation state, HTTP, or error messages.
+- **Routes and API client:** `/request` creates a request; `/r/{id}` submits
+  text, one file, or a structured credential (serialized as `FLCR1:` text, so
+  its request kind stays `text`); `/r/{id}/receive` checks requester status,
+  cancels, or opens once. The main send page links to request creation.
+  `web/src/lib/api/requests.ts` sends only the selected capability in
+  `Authorization`, uses empty bodies for Open/revoke, and snapshots each
+  encrypted submission body with its generation and random attempt token for
+  exact retries.
+- **Fragment state and link controls:** `web/src/lib/state/request-links.ts`
+  parses role-specific fragments and holds one transient submission-link
+  handoff. Only submission links get native Share and QR controls. The private
+  retrieval link has a separate copy action and explicitly warns about key loss,
+  browser history/sync, clipboard managers, and screenshots. A private link
+  without its identity still permits status/cancellation; it cannot enable Open.
+  The full private link supports reload and another device, but cannot recover
+  the separate submission link or a consumed response.
+- **Owner polling, Open, and cleanup:** Owner polling starts at ten seconds,
+  runs only while visible, backs off to at most 120 seconds on failures, and
+  stops at terminal states or expiry. Cancellation refreshes status before
+  confirmation and reads server status after a 409 race. An unknown Open result
+  never triggers another Open. Explicit 429/503 rejections allow another
+  user-triggered Open; the API contract says neither consumes content. The
+  requester verifies the actual `/api/config` limits before enabling Open;
+  failed or malformed configuration cannot silently substitute a smaller default
+  and consume a file that the browser would then reject. Plaintext and file
+  object URLs are cleared when leaving or reaching known expiry. A persisted
+  `pageshow` reloads cleared request pages without replaying Open or submission.
+  The submission page explains that its previous in-memory attempt was
+  discarded.
+- **Submitter limits and inline/large routing:** Submitters check the fragment
+  fingerprint before encryption and verify configured limits before submitting.
+  Files use the advertised `maxFileBytes`, which the API already clamps to the
+  inline allowance when object storage is disabled. `payloadInlineMaxBytes` is
+  the plaintext allowance after age overhead (1,044,208 by default); text and
+  files within it use the inline path. The API accepts a large upload of any
+  file size, so a file never gets stranded between the two paths. Larger files
+  keep an immutable ciphertext Blob, checksum and attempt snapshot, reserve an
+  upload, PUT the ciphertext with byte progress, and finalize. A complete PUT is
+  not acceptance. Only a successful submit/finalize or matching accepted receipt
+  confirms acceptance.
+- **Retries, abandon, and storage hygiene:** After an unknown response, the user
+  checks the same attempt and can explicitly retry its exact encrypted bytes.
+  Cancellation must abandon that reservation and confirm a new generation before
+  offering a new submission. If the reservation response was lost, cancellation
+  first resolves the same immutable reservation; it cannot assume that aborting
+  an HTTP request removed server state. An expired upload instruction must be
+  abandoned before a new attempt. Leaving/reloading discards the retry receipt.
+  No identity, plaintext, or filename is written to browser storage, Svelte
+  navigation state, HTTP, or error messages.
 
 ## CLI flow
 
@@ -359,36 +360,43 @@ reserve: recover the same immutable `/upload` before abandoning it. Do not
 discard attempt material or generate a new attempt until a newer generation or
 terminal result establishes the outcome.
 
-Object keys are unique, never reused, and exclusively under `managed/requests/`.
-Each attempt has its own key. Pin the age file length in the signed PUT and
-store the expected SHA-256 checksum with the reservation. The checksum is
-integrity metadata, not an access token.
-An old issued PUT must never overwrite the immutable accepted payload: finalize
-streams the uploaded bytes into a distinct server-only final key while hashing
-them, and accepts that final key only if the bytes have the reserved length and
-checksum, start with the age header line, and the attempt remains the active
-reservation. The check runs on the spooled copy before anything is written, so
-a losing finalizer that read a re-PUT upload cannot overwrite the accepted final
-object. Finalize holds no body in memory; the object client spools the copy to a
-temporary file so the PUT carries a plain `Content-Length`
-(`internal/storage/object.go`). Each running finalize therefore uses up to one
-object's size of the API container's temporary disk (`/tmp`, no separate limit). No PUT instruction targets a final key. There is
-exactly one stable final key per immutable attempt, reused by same-attempt
-finalize retries. Reserve the final key in the active attempt record before the
-server write, so reconciliation protects both that final key and the upload key
-until the attempt commits or becomes invalid. Because the checksum is computed
-over the very bytes written to the final key, another PUT replacing the upload
-key mid-copy cannot slip unverified bytes into the final key.
-A duplicate finalize returns the accepted receipt if that same attempt already
-won. Concurrent writes to the final key must use the identical bytes verified
-against the immutable attempt checksum. A losing call, timeout, or failed PUT
-response must never itself delete or enqueue deletion of the final key: another
-call may have accepted it, or the failed response may follow a successful write.
-Only API-owned cleanup/reconciliation may schedule deletion after a transaction
-proves the key has no active or accepted reference and its generation cannot be
-accepted again. Submitted keys remain protected until open/revoke/expiry; active
-attempt keys remain protected until their attempt/request deadline or abandon.
-Check request expiry again when committing after object verification.
+Object key, checksum, and finalization rules:
+
+- **Key namespace and pinned PUT:** Object keys are unique, never reused, and
+  exclusively under `managed/requests/`. Each attempt has its own key. Pin the
+  age file length in the signed PUT and store the expected SHA-256 checksum with
+  the reservation. The checksum is integrity metadata, not an access token.
+- **Server-only final key and verification:** An old issued PUT must never
+  overwrite the immutable accepted payload: finalize streams the uploaded bytes
+  into a distinct server-only final key while hashing them, and accepts that
+  final key only if the bytes have the reserved length and checksum, start with
+  the age header line, and the attempt remains the active reservation. The check
+  runs on the spooled copy before anything is written, so a losing finalizer
+  that read a re-PUT upload cannot overwrite the accepted final object. Because
+  the checksum is computed over the very bytes written to the final key, another
+  PUT replacing the upload key mid-copy cannot slip unverified bytes into the
+  final key.
+- **Temp disk cost:** Finalize holds no body in memory; the object client spools
+  the copy to a temporary file so the PUT carries a plain `Content-Length`
+  (`internal/storage/object.go`). Each running finalize therefore uses up to one
+  object's size of the API container's temporary disk (`/tmp`, no separate
+  limit).
+- **Stable final key reservation:** No PUT instruction targets a final key.
+  There is exactly one stable final key per immutable attempt, reused by
+  same-attempt finalize retries. Reserve the final key in the active attempt
+  record before the server write, so reconciliation protects both that final key
+  and the upload key until the attempt commits or becomes invalid.
+- **Concurrency, retries, and deletion fencing:** A duplicate finalize returns
+  the accepted receipt if that same attempt already won. Concurrent writes to
+  the final key must use the identical bytes verified against the immutable
+  attempt checksum. A losing call, timeout, or failed PUT response must never
+  itself delete or enqueue deletion of the final key: another call may have
+  accepted it, or the failed response may follow a successful write. Only
+  API-owned cleanup/reconciliation may schedule deletion after a transaction
+  proves the key has no active or accepted reference and its generation cannot
+  be accepted again. Submitted keys remain protected until open/revoke/expiry;
+  active attempt keys remain protected until their attempt/request deadline or
+  abandon. Check request expiry again when committing after object verification.
 
 An opened object keeps its `final_key` on the consumed row, stamped with
 `consumed_at`, while its body streams. When the stream ends, the API clears the
