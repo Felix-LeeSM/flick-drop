@@ -161,8 +161,9 @@ implemented.
 - `POST /api/pipe/init` returns the 6-digit code and a random sender token.
   Only that token authorizes `/wait`, `/select`, `/decline`, `/cancel`, and
   `/send`. A wrong token returns `404` like an unknown code (no code oracle).
-  `/select` and `/decline` return `409 not_pending` for a connection that
-  already left or never existed; `Cancel` on an ended session returns
+  `/select` and `/decline` return `409 not_pending` for a connection that is no
+  longer pending (already decided, left, or never existed); `Cancel` on an
+  ended session returns
   `ErrNotFound` (`404`,
   `internal/piperelay/coordinator.go:Coordinator.Cancel`).
 - `POST /api/pipe/join` is the sole endpoint accepting a bare 6-digit code. It
