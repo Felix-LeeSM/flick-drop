@@ -72,7 +72,9 @@ Key wiring details:
   (`FLICK_INTERNAL_HTTP_PORT`) to other `flick-api` pods.
 - **Traefik dead-node resilience (`deploy/base/traefik.yaml`):** When a node
   dies, its pods remain in Service endpoints for ~50 seconds until Kubernetes
-  marks the node `NotReady`, dropping packets silently.
+  marks the node `NotReady`, dropping packets silently. Without these settings,
+  Traefik kept sending every other request there, and each one hung on a reused
+  keep-alive connection until the client gave up.
   `ServersTransport/flick-backends` opens a fresh backend connection per
   request (~1 ms in-cluster) with a 2-second dial timeout, and
   `Middleware/flick-retry` retries up to 3 attempts (under concurrent traffic
@@ -85,7 +87,8 @@ Key wiring details:
   probe during the outage returned 200, and probes that first picked the dead
   pod took about 2.3 s instead of failing. Requests already in flight on the dead
   node still fail. `scripts/ci/k3d-smoke.sh` waits for Traefik CRDs before
-  applying `deploy/k3d`.
+  applying `deploy/k3d`, because k3s installs them in a job that finishes after
+  `k3d cluster create --wait` returns.
 - **Opt-in monitoring:** `deploy/base/monitoring/` is excluded from
   `deploy/base/kustomization.yaml` and applied separately via
   `kubectl apply -k deploy/base/monitoring`. It adds `kube-state-metrics`,
@@ -129,9 +132,10 @@ nats:
 ### Rollout and Placement
 
 In `deploy/base/api.yaml` and `deploy/base/web.yaml`, `flick-api` and
-`flick-web` use `RollingUpdate` (`maxSurge: 0`, `maxUnavailable: 1`), a
-5-second `preStop` sleep, and soft `topologySpreadConstraints` on
-`kubernetes.io/hostname` (spreading across nodes when available while still
+`flick-web` use `RollingUpdate` (`maxSurge: 0`, `maxUnavailable: 1`) so a
+rollout never runs more pods than the replica count (no surge pod needs spare
+memory), plus a 5-second `preStop` sleep and soft `topologySpreadConstraints`
+on `kubernetes.io/hostname` (spreading across nodes when available while still
 scheduling on single-node clusters). `flick-api` sets
 `terminationGracePeriodSeconds: 60` for live-transfer draining
 (`cmd/flick-api/main.go:shutdownTimeout`, 50 seconds).
@@ -151,7 +155,8 @@ One PostgreSQL 17 pod on a persistent volume avoids managed-database costs, and
 multiple S3-compatible backends (`FLICK_STORAGE_BACKENDS=oci,r2`) can run in
 parallel to pool provider free tiers (`storage-model.md`, `env-contract.md`).
 Valkey runs memory-only and adds no storage cost. Always verify current tenancy
-quotas, object storage limits, request limits, and block volume capacity before
+quotas, object storage limits, request limits, and block volume capacity—plus
+the corresponding free-tier limits for every other configured backend—before
 production deployment.
 
 ## Scaling Boundaries

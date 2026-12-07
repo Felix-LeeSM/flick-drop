@@ -55,15 +55,17 @@ third-party i18n library.
   for Japanese (`@fontsource/kaisei-opti`, SIL OFL). Fonts are self-hosted,
   selected by `<html lang>` in `web/src/routes/layout.css`, and split by
   `unicode-range` so English pages download none of them.
-- **Server strings:** API error messages are mapped client-side by error code
-  (`web/src/lib/api/secrets.ts`). The API, worker, and CLI stay English; the
+- **Server strings:** Server error messages are not shown; the web client maps
+  error codes to its own catalog text (`web/src/lib/api/secrets.ts`). The API,
+  worker, and CLI stay English; the
   one server-supplied display label ("Safari on iPhone" from
   `internal/httpapi/pipedevice.go:pipeDeviceLabel`) is localized by
   `web/src/lib/i18n/device.ts:deviceLabelText`.
 - **Guides and tests:** `/guides/` uses per-language components
   (`web/src/routes/guides/Guide{En,Ko,Ja}.svelte`) sharing headings and TOC
   strings from `messages/*/guides.ts`. Feature tests assert by catalog key;
-  `web/src/lib/i18n/catalogs.test.ts` checks parity across all languages.
+  only `web/src/lib/i18n/catalogs.test.ts` walks every language, checking that
+  each has every `en` key with the same shape.
 
 ## Backend HTTP
 
@@ -109,8 +111,10 @@ Persistence: none (--save "" --appendonly no)
   (`security-model.md`). On Valkey outage, rate limiting falls back to
   per-process memory and `/api/pipe/*` returns `503` without failing `/readyz`.
 - Live-transfer ciphertext streams pod-to-pod over HTTP on
-  `FLICK_INTERNAL_HTTP_PORT` rather than through Valkey Streams, avoiding
-  buffering 256 MiB transfers in a small Valkey instance.
+  `FLICK_INTERNAL_HTTP_PORT` rather than through Valkey Streams (which would
+  buffer 256 MiB transfers in a small Valkey instance) or a reverse proxy to
+  one owning replica (which would tie the waiting room to that replica's
+  lifetime).
 
 ## Object Storage
 
@@ -157,9 +161,11 @@ public URLs. UUIDs are acceptable internally.
 ## Encryption and Passphrase KDF
 
 Payload encryption uses `age` (`filippo.io/age` v1.3.2 in Go, `age-encryption`
-0.3.1 in the browser, both BSD-3-Clause) with shared interop vectors
-([age format v1](../../contracts/age-format-v1.md)). Using `age` avoids
-custom-designed chunked ciphers.
+0.3.1 in the browser, both BSD-3-Clause). `age` is chosen over a custom chunked
+AES-GCM layout because it is a reviewed, versioned format with two maintained
+implementations and shared test vectors
+([age format v1](../../contracts/age-format-v1.md)), so Flick designs no
+cryptography.
 
 Passphrases are optional:
 
@@ -181,4 +187,6 @@ In both models, URL paths and queries contain only the secret ID, and the
 server never receives the passphrase or decryption key. For Model A,
 `internal/httpapi/secrets.go:openAndCommit` verifies the proof hash and deletes
 the `secrets` row, inline payload, and management record in one transaction.
-Five failed proof attempts mark the secret consumed and delete its ciphertext.
+Invalid proof attempts increment a server-side counter without storing
+passphrases or decrypt keys; five failed attempts mark the secret consumed and
+delete its ciphertext.
