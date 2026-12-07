@@ -47,9 +47,12 @@ file > 1 MiB:   S3-compatible object storage when enabled
 max file size:  256 MiB
 ```
 
-When object storage is disabled, the local web flow accepts files only up to
-the inline threshold. The CLI does not pre-check this: a larger file fails when
-the server returns no presigned upload (`internal/flickcli/send.go`,
+When object storage is disabled, `/api/config` advertises the inline threshold
+as the maximum file size (`internal/config/config.go:EffectiveMaxFileBytes`), so
+both the local web flow and the CLI reject larger files before upload. A larger
+CLI file hits the missing-presigned-upload error only if `/api/config` could not
+be fetched or advertised no limit and the CLI fell back to its 256 MiB default
+(`internal/flickcli/client.go:Config`, `internal/flickcli/send.go`,
 `internal/flickcli/request.go`).
 
 No API path buffers a large body in memory, and both browser and CLI stream
@@ -63,7 +66,7 @@ timeouts:
 - An open must complete within the 30-minute stream limit
   (`secrets.OpenStreamTimeout`, `requests.OpenStreamTimeout`; the CLI HTTP
   timeout matches at 30 minutes).
-- For a 256 MiB file, this requires roughly 300 KB/s upload and 150 KB/s
+- For a 256 MiB file, this requires at least about 300 KB/s upload and 150 KB/s
   download throughput.
 
 Request finalize downloads, hashes, and re-uploads inside one HTTP call, so
@@ -86,29 +89,40 @@ R2.
 ### Named Backends and Placement
 
 - **Configuration:** `FLICK_STORAGE_BACKENDS` lists comma-separated backend
-  names (e.g. `oci,r2`); each `<name>` reads `FLICK_STORAGE_<NAME>_*`
+  names (for example `oci,r2`); each `<name>` reads `FLICK_STORAGE_<NAME>_*`
   (`internal/config/config.go:loadStorageBackends`, `env-contract.md`). An
-  empty list disables object storage. Multiple backends run in parallel via
-  `storage.Registry` with no primary backend.
+  empty list disables object storage and keeps every payload inline. Multiple
+  backends run in parallel via `storage.Registry` (for example to pool provider
+  free tiers) with no primary backend.
 - **Stable naming:** Names must match `storage.ValidBackendName`
   (`^[a-z][a-z0-9]{0,15}$`). Each row's `storage_backend` column stores that
-  name (or `sqlite_blob` for inline rows, `db.StorageInline`). Existing objects
-  never move, so a backend name must remain configured while rows, pending
-  claims, or queued delete jobs reference it. Missing names cause `Registry.For`
-  to fail rather than hit another bucket.
+  name (or `sqlite_blob` for inline rows, `db.StorageInline`) and records the
+  placement, so opens, finalize copies, deletes, and reconciliation all resolve
+  the same bucket. Existing objects never move, so a backend name must remain
+  configured while rows, pending claims, or queued delete jobs reference it.
+  Missing names cause `Registry.For` to fail rather than hit another bucket.
 - **Capacity-weighted placement:** Each backend has a ceiling
   (`FLICK_STORAGE_<NAME>_MAX_TOTAL_BYTES`). `0` (unlimited) is allowed only for
-  a single backend; multi-backend configs require positive ceilings.
-  `storage.Registry.Choose` reads `db.StorageObjectBytes` from `flick_api`,
-  filters backends that can fit the object, and picks randomly weighted by
-  remaining headroom. When no backend fits, creation fails with
-  `503 storage_full`.
-- **Soft cap:** Usage checks are check-then-act (`requests.Reserve` reads
-  inside its transaction; `secrets.CreateLarge` reads before its transaction),
-  and async deletes lag slightly behind opens. Set ceilings below provider hard
-  caps (for example 90% of a free tier).
-- **Legacy migration:** Databases with pre-registry identifiers (`s3_object`,
-  `r2_object`) fail startup migration until renamed via
+  a single backend; multi-backend configs require positive ceilings because
+  placement weighs remaining space. `storage.Registry.Choose` reads
+  `db.StorageObjectBytes` from `flick_api`, filters backends that can fit the
+  object, and picks one at random weighted by remaining headroom, so fuller
+  buckets receive proportionally fewer new objects. When no backend fits,
+  creation fails with `503 storage_full`.
+- **Soft cap:** Usage checks are check-then-act, so concurrent placements can
+  transiently overshoot (`requests.Reserve` reads and writes inside one
+  transaction; `secrets.CreateLarge` reads before its transaction), and
+  asynchronous deletes let the aggregate drift from true bucket usage. Set
+  ceilings below provider hard caps (for example 90% of a free tier) so the
+  margin absorbs the drift and the delete sweep's lag. Deletion jobs record the
+  backend in the event
+  `backend` field, and per-backend reconciliation cursors
+  (`*_reconciliation_cursor_v2`, created on a backend's first reconciliation
+  pass) and pending claims (`*_reconciliation_pending_v2`) keep the buckets
+  independent.
+- **Legacy migration:** Startup migration refuses to start while any row or
+  unpublished delete event still carries pre-registry identifiers (`s3_object`,
+  `r2_object`); rename them first via
   [storage-backend-rename.md](../runbook/storage-backend-rename.md). Legacy
   cursors and pending claims are dropped by migration so reconciliation
   re-discovers surviving orphans under the new names.
@@ -126,15 +140,17 @@ R2.
   After the deadline, reconciliation deletes any lingering object and the
   reaper drops the grace row
   ([age format v1](../../contracts/age-format-v1.md#api-mapping)). Because the
-  grace row carries no size, a streaming body temporarily drops out of the
-  placement ceiling sum.
+  grace row carries no size, a streaming body stops counting toward the
+  placement ceiling—the same small under-count consumed requests already have.
 - Never commit bucket names, credentials, presigned URLs, or production domains
   to the public repository.
 - In the browser, ZIP preparation and encryption report indeterminate progress;
-  large uploads report `XMLHttpRequest` upload bytes when measurable. Reaching
-  100% upload means bytes were sent; the link is ready only after `/finalize`
-  succeeds. Cancelling a PUT aborts that attempt, and any staged object is
-  cleaned up by the pending-upload expiry and orphan policy.
+  large uploads report `XMLHttpRequest` upload bytes (remaining indeterminate
+  when the transport cannot measure a total). Reaching 100% upload means only
+  that the bytes were sent; the link is ready only after `/finalize` succeeds.
+  Cancelling a PUT stops that browser attempt and prevents a later finalize or
+  share result; any staged object still follows the pending-upload expiry and
+  orphan cleanup policy.
 
 ## Request Storage
 
@@ -147,8 +163,9 @@ inline/object storage bounded by the original request deadline:
   deadline. `internal/secrets/reaper.go:ClaimOnce` runs the bounded request
   purge, cascading payload deletion with no NATS job needed.
 - **Large objects:** Reservations allocate unique staging and final keys under
-  `managed/requests/`. `internal/requests/large.go` verifies actual GET length
-  and SHA-256, then PUTs those exact bytes to the server-only final key before
+  `managed/requests/`. `internal/requests/large.go` verifies the bounded actual
+  GET length and SHA-256, then PUTs those exact bytes to the stable server-only
+  final key before
   the accepting transaction (never copying a mutable source after
   verification). Active reservations protect both keys; submitted requests
   protect only the final key. A failed/lost PUT or losing finalizer never
@@ -172,9 +189,9 @@ component knows the passphrase or derived key.
 
 A successful open deletes the `secrets` row, its inline payload, and its
 `secret_management` row in the open transaction
-(`internal/secrets/store.go:OpenTx`). Every later lookup (management status,
-cancellation, recipient metadata, or repeated open) returns the unknown-ID
-response.
+(`internal/secrets/store.go:OpenTx`). Afterwards, the API holds no record that a
+delivery existed under that ID: management status, cancellation, recipient
+metadata, and any repeated open all return the unknown-ID response.
 
 - Inline opens enqueue no cleanup job.
 - Object-backed opens keep only `secret_open_grace` (`object_key`, 35-minute
@@ -182,8 +199,8 @@ response.
   managed keys use `managed/secrets/{id}`, the grace row and outbox job
   reference the ID until the reaper prunes the published outbox row 1 hour
   after publish (`internal/events/outbox.go:PublishedRetention`,
-  [event contract](event-contract.md#outbox)). Failed outbox rows are retained
-  for diagnosis until published.
+  [event contract](event-contract.md#outbox)). A `failed` outbox row is kept
+  for diagnosis and can hold the key until it publishes.
 - Aggregate `usage_counters` record opens without IDs. Locked, cancelled, and
   unavailable deliveries follow their documented retention.
 
@@ -199,9 +216,11 @@ objects, and already consumed/expired rows all succeed.
 [Sender management v1](../../contracts/sender-management-v1.md) defines the
 management lifecycle. Management token hashes and terminal outcomes (`locked`,
 `cancelled`, `unavailable`) expire at the original secret deadline. Early
-payload cleanup preserves that outcome until expiry, while an open deletes the
-management record immediately (see Opened Means Forgotten above). Cancellation
-removes the live secret and inline payload in the same transaction as any
+payload cleanup preserves that outcome until expiry, and expiry sweeps purge
+management records and consumed secret metadata after lockout, while an open
+deletes the management record immediately (see Opened Means Forgotten above).
+Cancellation removes the live secret and inline payload in the same transaction
+as any
 object-delete job. No account history or content-retention extension is
 introduced.
 
@@ -223,8 +242,9 @@ Managed S3 payloads live under the exclusive, never-reused
 - **Acknowledgements and scope:** Workers acknowledge terminal receipts via the
   [internal API](../../contracts/internal-api.md), allowing a fresh job ID if a
   late PUT reappears. No finite PUT completion deadline or permanently
-  retained secret tombstone is assumed. Legacy keys outside `managed/secrets/`
-  are ignored. Reconciliation removes current objects only; provider versions, replicas,
+  retained secret tombstone is assumed. Legacy keys and objects outside
+  `managed/secrets/` are excluded. Reconciliation removes current objects only;
+  provider versions, replicas,
   backups, and retention locks remain operator-owned residual risks. Failed
   listing or blocked deletion must stay visible and retryable and never counts
   as erasure.

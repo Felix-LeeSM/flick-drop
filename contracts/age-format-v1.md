@@ -16,10 +16,12 @@ contents (see [API Mapping](#api-mapping)).
 
 ## Why age
 
+Unlike the earlier AES-GCM format—which sealed a whole file in one AEAD call
+and forced both clients to hold the full plaintext and ciphertext in memory—
 `age` splits payloads into 64 KiB ChaCha20-Poly1305 chunks and authenticates
-each chunk before releasing it, enabling streaming encryption and decryption
-without buffering whole files in memory. Truncated or reordered files fail
-instead of producing partial plaintext.
+each chunk before releasing it. That enables streaming encryption and
+decryption without buffering whole files in memory, and truncated or reordered
+files fail instead of producing partial plaintext.
 
 Flick defines no custom cipher, KDF, nonce scheme, or chunk layout:
 
@@ -28,8 +30,8 @@ Flick defines no custom cipher, KDF, nonce scheme, or chunk layout:
 | Go (CLI) | `filippo.io/age` | v1.3.2 | BSD-3-Clause |
 | Browser | `age-encryption` | 0.3.1 | BSD-3-Clause |
 
-Both libraries are tested against the shared CCTV vectors
-([c2sp.org/CCTV/age](https://c2sp.org/CCTV/age)).
+Both libraries are maintained by the age author and tested against the shared
+CCTV vectors ([c2sp.org/CCTV/age](https://c2sp.org/CCTV/age)).
 
 ## Per-Secret Identity
 
@@ -39,10 +41,11 @@ Sending clients generate one fresh hybrid identity per secret:
 AGE-SECRET-KEY-PQ-1...   77 characters, ML-KEM-768 + X25519
 ```
 
-The hybrid recipient (`age1pq1...`, ~1.9 KB) is used only client-side during
-encryption and is never stored. Each age file header is ~1.6 KB. Clients accept
-only this identity type (`IdentityPrefix` / `IDENTITY_PREFIX`) and reject any
-other before decryption.
+The hybrid type keeps stored ciphertext safe against a future quantum attacker
+who recorded it. Its recipient (`age1pq1...`, ~1.9 KB) is used only client-side
+during encryption and is never stored. Each age file header is ~1.6 KB. Clients
+accept only this identity type (`IdentityPrefix` / `IDENTITY_PREFIX`) and
+reject any other before decryption.
 
 ## Encrypted Objects
 
@@ -87,17 +90,20 @@ The client encrypts the identity string with an age passphrase recipient
 (`scrypt` stanza) and uploads it as `wrapped_identity`. The API returns it only
 from a verified open alongside the body.
 
-- **Work factor:** `18` ($\log_2 N$, ~256 MiB scrypt memory). Clients reject
-  wrapped identities with work factor above `20` (built into the browser library;
-  set via `MaxWrapWorkFactor` in Go) to prevent server-triggered DoS.
+- **Work factor:** `18` (`log2 N`, age's default, ~256 MiB scrypt memory).
+  Clients reject wrapped identities with work factor above `20` (built into the
+  browser library; set via `MaxWrapWorkFactor` in Go), so a file one client
+  opens, the other opens too, and the server cannot exhaust the client.
 - **Wrong passphrase:** Returns `ErrDecrypt` in Go and a rejected Promise in
-  the browser.
+  the browser, the same as a wrong key.
 - **Efficiency:** Wrapping the identity runs scrypt once per open for both body
   and filename while keeping the body format identical to Model B.
 - **Access proof:** `PBKDF2-SHA-256` (600,000 iterations, separate salt,
   `internal/clientcrypto/access.go:DeriveAccessProof`). Because the server
   stores the proof hash, a DB attacker can guess passphrases at PBKDF2 cost
-  regardless of scrypt; passphrase strength remains the primary defense.
+  regardless of scrypt; scrypt raises the cost only for someone who obtains the
+  stored files without the database. Passphrase strength remains the primary
+  defense.
 
 ## Untrusted Input
 
@@ -129,7 +135,8 @@ Mapping in `contracts/openapi.yaml`:
 | filename | `encrypted_filename` (base64) | `Flick-Encrypted-Filename` header |
 | Model A wrapped identity | `wrapped_identity` (base64) | `Flick-Wrapped-Identity` header |
 
-- The server verifies only lengths and the age header magic line.
+- The server verifies only lengths and the age header magic line. It cannot
+  read anything inside.
 - Downloads never use presigned GETs. The API opens the bucket stream before
   committing the open (deleting the secret row), so bucket errors leave the
   secret openable. Mid-stream disconnects lose the secret and fail final-chunk
@@ -146,33 +153,40 @@ Mapping in `contracts/openapi.yaml`:
 ## Request Links
 
 Request links use the same age files encrypted to a per-request hybrid
-recipient (`public_key`, `docs/architecture/request-links.md`), with the
-identity carried only in `/r/{id}/receive#receive=…&key=…` (no passphrase or
-wrapped identity). `size_bytes` is the exact age file length, filenames travel
-in `envelope.encrypted_filename`, and open returns raw bytes with `Flick-Kind`
-and `Flick-Encrypted-Filename`.
+recipient that the requester's browser generates (`public_key`,
+`docs/architecture/request-links.md`), with the identity carried only in
+`/r/{id}/receive#receive=…&key=…` (no passphrase or wrapped identity).
+`size_bytes` is the exact age file length, filenames travel in
+`envelope.encrypted_filename`, and open returns raw bytes with `Flick-Kind` and
+`Flick-Encrypted-Filename`.
 
 ## Live Relay (Live Transfer)
 
 Live Transfer (`/api/pipe/*`, `internal/piperelay`) streams one age file
 through API memory with no database or object storage persistence. The 6-digit
-code only routes requests; see `docs/architecture/live-relay.md` for the full
-threat model.
+code only routes requests and is not key material; there is no passphrase and
+no wrapped identity. See `docs/architecture/live-relay.md` for the full threat
+model.
 
 - **Receiver identity:** Generated fresh per attempt via
   `web/src/lib/crypto/pipe.ts:createPipeReceiverKey` (`AGE-SECRET-KEY-PQ-1...`),
-  kept strictly in memory.
+  kept strictly in browser memory (never stored, put in a URL, or sent).
 - **Recipient on join:** `POST /api/pipe/join` sends only
-  `{"recipient":"age1pq1..."}`, validated by
-  `internal/httpapi/piperelay.go:validPipeRecipient` (`400 invalid_recipient`
-  otherwise) and disclosed only to the sender via `GET /api/pipe/wait`.
+  `{"recipient":"age1pq1..."}` (`web/src/lib/crypto/pipe.ts:joinPipe`).
+  `internal/httpapi/piperelay.go:validPipeRecipient` accepts a hybrid recipient
+  only (returning `400 invalid_recipient` otherwise), and the API discloses
+  recipients only to the sender token holder via `GET /api/pipe/wait`.
 - **Sender encryption and wire mapping:** Sender encrypts the stream and
   optional filename to that recipient in
   `web/src/lib/state/pipe-relay.svelte.ts:streamPayload`, using
   `web/src/lib/crypto/age.ts:encryptToRecipient` and
-  `web/src/lib/crypto/pipe.ts:encryptPipeFilename`, and sends raw age bytes to `POST /api/pipe/send` (`Content-Type:
-  application/octet-stream`, `Flick-Kind`, `Flick-Encrypted-Filename`).
-  `GET /api/pipe/receive` returns the same raw stream and headers.
+  `web/src/lib/crypto/pipe.ts:encryptPipeFilename`, and sends raw age bytes to
+  `POST /api/pipe/send` (`Content-Type: application/octet-stream`, `Flick-Kind`,
+  and for files `Flick-Encrypted-Filename` as a base64 age file).
+  `GET /api/pipe/receive` returns the same raw stream and headers; the receiver
+  decrypts the body with `decryptWith` and the filename with
+  `decryptPipeFilename`.
 - **Known limit:** Recipient exchange is not authenticated against an actively
-  malicious server, which could substitute its own recipient on `/wait`; the
-  server-drawn 3-digit verification number does not detect this.
+  malicious server, which could substitute its own recipient on `/wait` (a
+  man-in-the-middle); the 3-digit confirmation number does not detect this
+  because the server draws it and it is not derived from either key.
