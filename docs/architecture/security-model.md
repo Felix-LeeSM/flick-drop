@@ -201,7 +201,7 @@ could decrypt the payload on open — breaking the core invariant.
 
 [Request links](request-links.md) define independent submission/retrieval
 tokens and standard age files encrypted to a per-request hybrid ML-KEM-768 +
-X25519 recipient:
+X25519 recipient. Their security properties are:
 
 - **Link custody:** The public submission link cannot retrieve or decrypt
   content. The private retrieval link deliberately carries the requester's age
@@ -264,12 +264,13 @@ one of two scopes:
   (`requestLimiter`, so rotating request IDs buys no fresh bucket), and the
   live relay's `/init`, `/join`, and `/status` use it.
 
-With `FLICK_VALKEY_ADDR` set, every API replica spends the same buckets:
+With `FLICK_VALKEY_ADDR` set, every API replica spends the same buckets, with
+an in-process fallback when Valkey fails:
 
 - A Lua token bucket (`internal/httpapi/ratelimit.go` `tokenBucketScript`, timed
   by the Valkey server clock) runs on the key `rl:` + hex HMAC-SHA-256 of the
-  limiter name and bucket key under `FLICK_RATELIMIT_KEY_SALT`. Valkey never
-  holds a raw client network, and each key expires after 2 minutes
+  limiter name and bucket key under `FLICK_RATELIMIT_KEY_SALT`, so Valkey never
+  holds a raw client network; each key expires after 2 minutes
   (`sharedBucketTTL`).
 - A Valkey error or timeout (250 ms) fails open to the replica's own in-process
   bucket for the next 5 seconds (`sharedBucketRetryAfter`). Limits keep holding
