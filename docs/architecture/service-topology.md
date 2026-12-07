@@ -55,6 +55,9 @@ goes pod-to-pod over direct HTTP on `FLICK_INTERNAL_HTTP_PORT`
 NATS, or object storage. Full protocol, Valkey schema, presence-lease, and
 security details live in [live-relay.md](live-relay.md).
 
+A waiting room survives the replica that created it: a rolling restart cuts
+only a stream still running when the 50-second shutdown timeout ends.
+
 High-level flow:
 
 1. Sender calls `POST /api/pipe/init` to receive a 6-digit code and sender
@@ -66,12 +69,16 @@ High-level flow:
    under 100 s proxy idle timeouts such as Cloudflare) until selected,
    declined, not selected, or ended. Closing the dialog calls
    `POST /api/pipe/leave` to drop out immediately; silent disconnects expire
-   after the poll lease (`defaultPresenceTimeout`, 10 s).
+   after the poll lease (`defaultPresenceTimeout`, 10 s). On `SIGTERM`, an open
+   poll answers at once (`Coordinator.Drain`), and the browser re-polls through
+   another replica (`web/src/lib/crypto/pipe.ts:fetchLongPoll` retries one 5xx
+   or dropped socket).
 4. Sender long-polls `GET /api/pipe/wait?since=N` (up to 25 s per poll) to
    observe waiting devices and their recipients.
 5. Sender calls `POST /api/pipe/select` or `POST /api/pipe/decline` (or
-   `POST /api/pipe/cancel` before streaming). The selected receiver then opens
-   `GET /api/pipe/receive` within 10 seconds.
+   `POST /api/pipe/cancel` before streaming). Only the selected receiver then
+   opens `GET /api/pipe/receive`; it must do so within 10 seconds or the
+   session ends.
 6. Sender calls `POST /api/pipe/send` to stream ciphertext encrypted to the
    chosen recipient; the sender's replica dials the receiver's replica on
    `FLICK_INTERNAL_HTTP_PORT` and pipes the bytes directly into the receiver's
@@ -80,12 +87,15 @@ High-level flow:
 When `FLICK_PIPE_RELAY_ENABLED=false` or `FLICK_VALKEY_ADDR` is empty, the API
 starts without a coordinator or stream listener: `/api/config` reports
 `pipe_relay_enabled: false` and `/api/pipe/*` returns `503 service_unavailable`.
-The web UI keeps the Live transfer tab visible and displays an unavailability
-message on attempt (`web/src/lib/crypto/pipe.ts`).
+A Valkey error at runtime answers the same `503` for that call only. The web UI
+keeps the Live transfer tab visible and displays an unavailability message on
+attempt (`web/src/lib/crypto/pipe.ts`).
 
 An HTTP relay is used instead of WebRTC peer-to-peer because direct connections
-frequently fail behind NAT and mobile CGNAT without operating a separate TURN
-server; an HTTP pipe through `flick-api` works wherever the web app loads.
+frequently fail behind NAT and mobile carrier CGNAT unless a TURN relay is also
+run, so a TURN server would carry the bytes anyway; an HTTP pipe through
+`flick-api` works wherever the site itself loads and adds no extra service to
+operate.
 
 ### `flick-worker`
 
@@ -94,9 +104,11 @@ deletion, retry bookkeeping, and cleanup. It owns the `flick_worker` database
 and calls internal API endpoints on `flick-api` for any mutation belonging to
 `flick_api`.
 
-The worker runs as a single replica collocated with the data tier (`flick-core`)
-to avoid cross-region latency to NATS, PostgreSQL, and S3. `FOR UPDATE SKIP
-LOCKED` claims and `ON CONFLICT` receipts keep restarts idempotent.
+The worker stays a single replica collocated with the data tier (`flick-core`):
+a second replica would add cross-region latency to NATS, PostgreSQL, and S3 for
+no throughput gain at Flick's scale, and its job lease logic (`FOR UPDATE SKIP
+LOCKED` claims, `ON CONFLICT` receipts) is what keeps even one replica
+restart-safe.
 
 ### `nats`
 
@@ -109,7 +121,8 @@ Single PostgreSQL 17 instance (`postgres:17-alpine`) owning both `flick_api`
 and `flick_worker` under separate least-privilege roles (`database-schema.md`).
 Multi-node HA is out of scope for the OCI Always Free memory budget, so
 `/readyz` monitors PostgreSQL directly. Startup migrations serialize via
-session-level `pg_advisory_lock`.
+session-level `pg_advisory_lock`, so two API replicas booting concurrently
+cannot corrupt catalog state.
 
 ### `valkey`
 
@@ -138,7 +151,9 @@ limiting to per-process memory and return `503` on `/api/pipe/*` while
   ([event contract](event-contract.md)). Both services must configure the same
   backend names.
 
-gRPC is intentionally omitted; internal HTTP contracts keep the stack simple.
+gRPC is intentionally omitted; internal HTTP contracts keep the stack simple,
+and gRPC remains a future option if those contracts become too wide or
+streaming RPC becomes useful.
 
 ## Reliability
 
