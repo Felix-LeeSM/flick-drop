@@ -65,7 +65,10 @@ capped at 64 KiB with exact fields:
   failure budget. Acknowledging a `dead` receipt releases the pending claim for
   a future scan; the dead letter stays a failure record, not proof of deletion.
 - Upgrade all workers to acknowledge both `managed/secrets/` and
-  `managed/requests/` before enabling the request scanner. During worker-first
-  rollout, an older API returns `400` or `404` and the worker retries. Never
-  roll workers back to a version missing either active namespace while
-  reconciliation claims exist.
+  `managed/requests/` before enabling the request scanner; an older worker that
+  supports only the sender prefix can acknowledge sender keys while still
+  dropping request cleanup deliveries without acknowledging them to the API.
+  During worker-first rollout, an older API can return `400` for the new prefix
+  (or `404` for the endpoint) and the worker retains the delivery for retry.
+  Never roll workers back to a version missing either active namespace while
+  reconciliation jobs or claims can exist.
