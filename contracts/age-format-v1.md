@@ -169,23 +169,34 @@ no wrapped identity. See `docs/architecture/live-relay.md` for the full threat
 model.
 
 - **Receiver identity:** Generated fresh per attempt via
-  `web/src/lib/crypto/pipe.ts:createPipeReceiverKey` (`AGE-SECRET-KEY-PQ-1...`),
-  kept strictly in browser memory (never stored, put in a URL, or sent).
+  `web/src/lib/crypto/pipe.ts:createPipeReceiverKey` in the browser or
+  `internal/clientcrypto/age.go:NewIdentity` in
+  `internal/flickcli/pipe.go:LiveJoin` for the CLI (`AGE-SECRET-KEY-PQ-1...`),
+  kept strictly in client memory (never stored, put in a URL, or sent).
 - **Recipient on join:** `POST /api/pipe/join` sends only
-  `{"recipient":"age1pq1..."}` (`web/src/lib/crypto/pipe.ts:joinPipe`).
+  `{"recipient":"age1pq1..."}` (`web/src/lib/crypto/pipe.ts:joinPipe`,
+  `internal/flickcli/pipe.go:Client.PipeJoin` with
+  `internal/clientcrypto/requests.go:RecipientStringOf`).
   `internal/httpapi/piperelay.go:validPipeRecipient` accepts a hybrid recipient
   only (returning `400 invalid_recipient` otherwise), and the API discloses
   recipients only to the sender token holder via `GET /api/pipe/wait`.
 - **Sender encryption and wire mapping:** Sender encrypts the stream and
   optional filename to that recipient in
-  `web/src/lib/state/pipe-relay.svelte.ts:streamPayload`, using
+  `web/src/lib/state/pipe-relay.svelte.ts:streamPayload` (browser:
   `web/src/lib/crypto/age.ts:encryptToRecipient` and
-  `web/src/lib/crypto/pipe.ts:encryptPipeFilename`, and sends raw age bytes to
-  `POST /api/pipe/send` (`Content-Type: application/octet-stream`, `Flick-Kind`,
-  and for files `Flick-Encrypted-Filename` as a base64 age file).
-  `GET /api/pipe/receive` returns the same raw stream and headers; the receiver
-  decrypts the body with `decryptWith` and the filename with
-  `decryptPipeFilename`.
+  `web/src/lib/crypto/pipe.ts:encryptPipeFilename`) or
+  `internal/flickcli/pipe.go:Client.sendLivePayload` (CLI:
+  `internal/flickcli/request.go:sealToRecipient` and
+  `internal/flickcli/request.go:sealFileToRecipient` over
+  `internal/clientcrypto/requests.go:EncryptToRecipient`), and sends raw age
+  bytes to `POST /api/pipe/send` (`internal/flickcli/pipe.go:Client.PipeSend`;
+  `Content-Type: application/octet-stream`, `Flick-Kind`, and for files
+  `Flick-Encrypted-Filename` as a base64 age file). `GET /api/pipe/receive`
+  (`internal/flickcli/pipe.go:Client.PipeReceive`) returns the same raw stream
+  and headers; the receiver decrypts the body with `decryptWith` /
+  `internal/clientcrypto/age.go:DecryptWith` (via
+  `internal/flickcli/open.go:openText` or `openFile`) and the filename with
+  `decryptPipeFilename` / `internal/flickcli/open.go:openFilename`.
 - **Known limit:** Recipient exchange is not authenticated against an actively
   malicious server, which could substitute its own recipient on `/wait` (a
   man-in-the-middle); the 3-digit confirmation number does not detect this
