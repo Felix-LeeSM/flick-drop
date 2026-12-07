@@ -8,15 +8,11 @@ status: stable
 
 # Sender Management Contract v1
 
-Status: accepted design for [#199](https://github.com/Felix-LeeSM/flick-drop/issues/199),
-[#200](https://github.com/Felix-LeeSM/flick-drop/issues/200) implements capability
-issuance, status, and bounded metadata retention.
-[#201](https://github.com/Felix-LeeSM/flick-drop/issues/201) implements cancellation
-and recurring object reconciliation. The browser flow in
-[#202](https://github.com/Felix-LeeSM/flick-drop/issues/202) implements the private
-management page and the in-memory recipient-link handoff.
-`openapi.yaml` describes implemented public endpoints; worker acknowledgements
-are defined in [internal API](internal-api.md).
+Status: accepted and implemented design covering capability issuance, status,
+bounded metadata retention, cancellation, recurring object reconciliation, and
+the browser management page with in-memory recipient-link handoff.
+`openapi.yaml` describes the implemented public endpoints; worker
+acknowledgements are defined in [internal API](internal-api.md).
 
 ## Capability and browser custody
 
@@ -105,20 +101,26 @@ The two expiry fields are equal and never extend on reads or cancellation.
 No response contains ciphertext, encrypted filenames, keys, access proofs, a
 recipient URL, or the raw management token again.
 
-Missing, malformed, wrong-ID, wrong, expired, and unknown tokens/records return
-the same `404` error code `management_unavailable`, with no status fields:
-`{"error":{"code":"management_unavailable","message":"management link is unavailable"}}`
-with `Cache-Control: no-store`. An opened delivery has no record left (see
-"Opened means forgotten"), so its status read and cancellation return that
-response byte for byte, as does a cancellation that loses the race to an open.
-Authenticated cancellation of `locked` or `unavailable` returns `409`
-code `not_cancellable` plus the same safe status snapshot, encoded as
-`{"error":{"code":"not_cancellable","message":"Delivery cannot be cancelled"},"status":{...}}`. Repeated cancellation
-of `cancelled` returns `200`; it does not schedule duplicate immediate jobs.
-Malformed JSON returns `400`; rate limits use `429`; transient failures use
-`503` and must not masquerade as a terminal state. Apply the existing
-`FLICK_OPEN_RATE_PER_MIN` limit through a separate management limiter instance,
-shared by status/revoke; do not spend recipient proof-attempt counts.
+Error and status-code rules:
+
+- **404 `management_unavailable`:** Missing, malformed, wrong-ID, wrong,
+  expired, and unknown tokens/records return the same `404` error code
+  `management_unavailable`, with no status fields:
+  `{"error":{"code":"management_unavailable","message":"management link is unavailable"}}`
+  with `Cache-Control: no-store`. An opened delivery has no record left (see
+  "Opened means forgotten"), so its status read and cancellation return that
+  response byte for byte, as does a cancellation that loses the race to an open.
+- **409 `not_cancellable`:** Authenticated cancellation of `locked` or
+  `unavailable` returns `409` code `not_cancellable` plus the same safe status
+  snapshot, encoded as
+  `{"error":{"code":"not_cancellable","message":"Delivery cannot be cancelled"},"status":{...}}`.
+- **200 idempotent cancel:** Repeated cancellation of `cancelled` returns `200`;
+  it does not schedule duplicate immediate jobs.
+- **400 / 429 / 503 and rate limits:** Malformed JSON returns `400`; rate limits
+  use `429`; transient failures use `503` and must not masquerade as a terminal
+  state. Apply the existing `FLICK_OPEN_RATE_PER_MIN` limit through a separate
+  management limiter instance, shared by status/revoke; do not spend recipient
+  proof-attempt counts.
 
 Public recipient metadata retains its existing fields and error behavior; do
 not add management-only outcomes or management credentials there. After an
@@ -170,27 +172,32 @@ row stays for diagnosis and keeps the key until it publishes). Inline
 deliveries queue no job on open.
 Aggregate usage counters (`usage_counters`) count opens without IDs.
 
-Add an API-owned `secret_management` record for new deliveries containing only
-`secret_id`, `token_hash`, the original `expires_at`, and nullable `outcome`
-(`locked`, `cancelled`, or `unavailable`; the column CHECK still admits the
-retired `opened` value). Create the record in the
-same transaction as the secret. There is no cascade from payload/secret-row
-deletion to management metadata: early cleanup must not erase the sender's
-outcome. Pending/active come from the live secret row; record terminal outcomes
-in the same transaction as the domain transition, before payload cleanup.
-An elapsed pending-upload deadline reads as `unavailable` immediately, even
-if the reaper has not yet persisted that outcome. An unexpected missing live
-row without an outcome is a server error, not a fabricated open/cancellation. Existing rows without a token keep their old flow.
+Management record persistence and purge rules:
 
-Payload deletion and object cleanup keep their existing immediate/asynchronous
-boundaries. A reclaimed pending upload gets `unavailable` and loses its payload
-at `min(created_at + PendingTTL, expires_at)`. Terminal managed secret rows may
-be removed after their required object cleanup has been durably enqueued;
-retain only the separate management record until its expiry. The API reaper
-purges expired management records, including their hashes, on its next bounded
-sweep even when `consumed_at` is set. No consumed-row exclusion may skip this
-purge. There is no retention extension during API outages: authorization still
-fails at the original deadline; deletion resumes when the reaper resumes.
+- **`secret_management` record:** Add an API-owned `secret_management` record
+  for new deliveries containing only `secret_id`, `token_hash`, the original
+  `expires_at`, and nullable `outcome` (`locked`, `cancelled`, or `unavailable`;
+  the column CHECK still admits the retired `opened` value). Create the record
+  in the same transaction as the secret. There is no cascade from
+  payload/secret-row deletion to management metadata: early cleanup must not
+  erase the sender's outcome.
+- **Outcome recording:** Pending/active come from the live secret row; record
+  terminal outcomes in the same transaction as the domain transition, before
+  payload cleanup. An elapsed pending-upload deadline reads as `unavailable`
+  immediately, even if the reaper has not yet persisted that outcome. An
+  unexpected missing live row without an outcome is a server error, not a
+  fabricated open/cancellation. Existing rows without a token keep their old
+  flow.
+- **Cleanup and purge:** Payload deletion and object cleanup keep their existing
+  immediate/asynchronous boundaries. A reclaimed pending upload gets
+  `unavailable` and loses its payload at `min(created_at + PendingTTL, expires_at)`.
+  Terminal managed secret rows may be removed after their required object
+  cleanup has been durably enqueued; retain only the separate management record
+  until its expiry. The API reaper purges expired management records, including
+  their hashes, on its next bounded sweep even when `consumed_at` is set. No
+  consumed-row exclusion may skip this purge. There is no retention extension
+  during API outages: authorization still fails at the original deadline;
+  deletion resumes when the reaper resumes.
 
 A page already holding an authenticated snapshot can count down locally and
 show "Management link expired" at its known deadline, then discard its details
@@ -270,15 +277,20 @@ API, listing permission, broker, worker, and object store are operating, not a
 wall-clock deletion SLA. Scans do not run on `/metrics` requests. Provider
 lifecycle rules may add a backstop but are not assumed enabled or relied upon.
 
-The managed prefix requires List permission alongside existing Get/Put/Delete
-permissions. Verify listing against the configured provider; failures must be
-visible and retried rather than interpreted as an empty bucket. The guarantee
-covers removal of the current object, not historical versions, replicas, or
-backups. Retention/object-lock can prevent deletion until the operator's policy
-permits it; retries/dead letters must not be reported as successful erasure.
-Operators own those retention policies. Do not silently change bucket settings,
-assume versioning/locks are disabled, or introduce a new startup/provisioning
-gate that disables existing S3 operation.
+Bucket permissions and provider boundaries:
+
+- **List permission and visible failures:** The managed prefix requires List
+  permission alongside existing Get/Put/Delete permissions. Verify listing
+  against the configured provider; failures must be visible and retried rather
+  than interpreted as an empty bucket.
+- **Versions, locks, and dead letters:** The guarantee covers removal of the
+  current object, not historical versions, replicas, or backups.
+  Retention/object-lock can prevent deletion until the operator's policy permits
+  it; retries/dead letters must not be reported as successful erasure. Operators
+  own those retention policies.
+- **No silent bucket changes or startup gates:** Do not silently change bucket
+  settings, assume versioning/locks are disabled, or introduce a new
+  startup/provisioning gate that disables existing S3 operation.
 
 [S3 presigned URL documentation](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
 describes request-time expiry checks.

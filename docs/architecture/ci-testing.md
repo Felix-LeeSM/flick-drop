@@ -64,7 +64,7 @@ build arguments in `web/Dockerfile` and `.github/workflows/publish-images.yml`
 or from the `ttl_seconds` bounds in `contracts/openapi.yaml`. The MinIO and image checks skip only when Docker is not available
 locally; CI treats a missing Docker daemon as a failure.
 
-Since M15 PR 1 (issue #420), the `Repo checks` job runs `postgres:17-alpine`
+The `Repo checks` job runs `postgres:17-alpine`
 and `valkey/valkey:8.1-alpine` service containers and exports
 `FLICK_TEST_POSTGRES_URL` (Postgres DSN) and `FLICK_TEST_VALKEY_ADDR`
 (`host:port`). Go integration tests read these when set and skip gracefully
@@ -112,11 +112,11 @@ CI check: `scripts/ops/test-migrate-sqlite-to-postgres.sh` is its local
 regression run.
 
 `Review gate` is a metadata-only workflow. It triggers on `pull_request`
-events (2026-11-16: switched from `pull_request_target` after that pipeline
-began failing at startup for this repository following a GitHub incident; the
-workflow still checks out only the base commit) and never executes PR head
-code. It publishes the required `Review gate` commit status to
-the PR head SHA. It enforces linked issue, milestone, label families, PR
+events (switched from `pull_request_target` after that pipeline began failing
+at startup following a GitHub incident; see the header comment in
+`.github/workflows/review-gate.yml`), checks out only the base commit, and
+never executes PR head code. It publishes the required `Review gate` commit
+status to the PR head SHA. It enforces linked issue, milestone, label families,
 template completion, PR size, sensitive-path labels, exact-head subagent review
 comments, and label-after-review ordering.
 
@@ -163,9 +163,9 @@ Expected coverage:
 - `internal/worker`: idempotent job execution and retry decisions.
 
 Integration tests should use isolated databases and a real NATS instance
-when testing worker delivery paths. Since the M15 cutover (issues #421,
-#422) the database-backed tests create and drop an isolated Postgres schema
-from `FLICK_TEST_POSTGRES_URL` and skip when it is unset. On slow CI runners,
+when testing worker delivery paths. The database-backed tests create and drop
+an isolated Postgres schema from `FLICK_TEST_POSTGRES_URL` and skip when it is
+unset. On slow CI runners,
 `internal/requests` can occasionally hit the 2-minute timeout of the MinIO
 storage integration run (`scripts/ci/storage-integration.sh`:
 `go test -count=1 -timeout 2m -v -tags integration ./internal/storage/ ./internal/requests/`);
@@ -261,7 +261,7 @@ server. The current suites are:
 ### Local Web Check, Formatting, and 150% Layout Notes
 
 - **Local `pnpm --dir web check` with prototype folders:** `svelte-check` inspects `.mjs` files reachable through imports even when `web/tsconfig.json` excludes `src/**/*.mjs`, so local git-excluded prototype folders can fail `pnpm check` without affecting CI. Filter real errors with `pnpm --dir web check 2>&1 | rg ERROR | rg -v prototype`. Local `pnpm --dir web lint` (`biome ci .`, biome 2.5.0) also reports git-excluded prototype folders even though `web/biome.jsonc` enables `vcs.useIgnoreFile: true`, so run `pnpm --dir web exec biome format --write <files>` and `biome ci <files>` on the changed files before committing.
-- **Dialog and 150% text-scale layout limits:** `document.documentElement.scrollWidth <= innerWidth` does not detect overflow inside `position: fixed` dialogs or text spilling past a control's box; use `web/src/lib/components/dialog-fit.mjs:assertDialogFits` for dialog checks. Known 150% text-scale limits left open after `#419`: an assumed 290 px virtual keypad overlaps the Connect button at 150% (keypad fit is checked at 100%); at 320 px and 150%, sender code caps are tight; and `ReceiveCodeModal.svelte`'s `done-file`/`done-text` branches are unreachable when `CreateSecretPage.svelte` passes `onCodeReceived` (if ever mounted without `onCodeReceived`, add `min-w-0` and `title` or remove those branches).
+- **Dialog and 150% text-scale layout limits:** `document.documentElement.scrollWidth <= innerWidth` does not detect overflow inside `position: fixed` dialogs or text spilling past a control's box; use `web/src/lib/components/dialog-fit.mjs:assertDialogFits` for dialog checks. Known 150% text-scale limits: an assumed 290 px virtual keypad overlaps the Connect button at 150% (keypad fit is checked at 100%); at 320 px and 150%, sender code caps are tight; and `ReceiveCodeModal.svelte`'s `done-file`/`done-text` branches are unreachable when `CreateSecretPage.svelte` passes `onCodeReceived` (if ever mounted without `onCodeReceived`, add `min-w-0` and `title` or remove those branches).
 
 `pnpm --dir web test:pipe` runs `tests/e2e/pipe-relay.live.mjs`, a two-device
 live relay E2E against a running dev stack (`scripts/dev/up.sh`). It opens the
@@ -282,7 +282,8 @@ the QR and cancel dialogs fitting a 320px screen at 150% text size, and the
 `Open from a terminal` command (`flick open '<link>'`, single-quoted) copying
 without overflow at 360px and 320px/150% and ending the leave warning.
 `pnpm --dir web test:management` runs `ManageSecretPage.live.mjs` against a real
-API with #200 and #201 implemented. The live suite creates synthetic Model A/B
+API with sender management issuance, status, cancellation, metadata retention,
+and object reconciliation implemented. The live suite creates synthetic Model A/B
 text deliveries and verifies management followed by one-time open or cancellation.
 Run the separate `test:storage-browser` suite for inline/S3 file round trips and
 upload/finalize progress with the same management navigation. Mocked browser
