@@ -294,7 +294,8 @@ and `flick join` remain supported with a one-line stderr deprecation notice.
 - Refuses `-ttl`, `-passphrase`, `-generate-passphrase`, and `-share-url`
   because a live transfer is never stored. Also refuses text above the inline
   limit, files above `max_file_bytes`, and directories before `/init` (a web
-  sender is not so capped).
+  sender accepts any text length and zips folders, but also caps picked files
+  at `max_file_bytes`).
 - **Confirmation:** Interactive TTY reads the 3-digit number (`d<nnn>`
   declines, Enter keeps waiting). Scripts pass `-confirm auto` (lowest-index
   row) or `-confirm <nnn>`. Without a TTY or `-confirm`, the command exits
