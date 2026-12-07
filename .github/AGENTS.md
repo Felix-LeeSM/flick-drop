@@ -46,8 +46,12 @@ any new check within that budget. See `docs/architecture/ci-testing.md`
   gate switched from `pull_request_target` on 2026-11-16, after that pipeline
   began failing at startup for this repository following a GitHub incident.
 - Keep workflow `permissions` least-privilege.
-- Require a `## Flick Subagent Review` PR comment authored after the latest
-  commit and naming the exact PR head SHA.
+- Require a PR comment from a trusted author (`OWNER`, `MEMBER`, or
+  `COLLABORATOR`) containing `## Flick Subagent Review`, `Decision: approve`,
+  and `Head: <PR head SHA>` (`scripts/ci/review-gate.sh`); matching the exact
+  head SHA binds the approval to the latest commit without comparing commit
+  timestamps.
 - Publish the required `Review gate` commit status against the PR head SHA.
 - Apply `review:approved` only after the latest approving subagent review
-  comment; `review:changes-requested` blocks merge.
+  comment (`scripts/ci/review-gate.sh`); `review:changes-requested` blocks
+  merge.

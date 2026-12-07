@@ -57,8 +57,15 @@ collector design, worker metrics listener, and W3C trace propagation details.
 - Trace span attributes may carry bounded request metadata (HTTP route template,
   content kind, storage backend, status) but, like logs and metrics, never
   ciphertext, passphrases, derived keys, KDF salts, or access proofs.
-- Never include client IP addresses or delivery IDs in logs, metric labels, or
-  span attributes, and never add a toggle to enable them.
+- Exclude client IP addresses and delivery IDs from logs
+  (`internal/telemetry/logging.go:NewLogger`), metric labels
+  (`internal/telemetry/metrics.go`), and span attributes
+  (`internal/telemetry/tracing.go`) emitted by `internal/telemetry`, and never
+  add a toggle to enable them. Components outside `internal/telemetry` still
+  write some: `web/nginx.conf` `error_log` lines name the client address, and
+  the edge proxy access log keeps delivery IDs in `RequestPath`; Loki masks both
+  before storage (`deploy/base/monitoring/alloy.yaml`, `loki.process
+  "private"`).
 - `internal/httpapi/ratelimit.go` keeps raw client networks in process memory
   only; shared Valkey rate-limit buckets are keyed by HMAC-SHA-256 under
   `FLICK_RATELIMIT_KEY_SALT`. See `## Logs` in

@@ -143,8 +143,9 @@ remove and re-apply `review:approved`.
 - Triggers on `pull_request` (rather than `pull_request_target`, which began
   failing at startup after a GitHub incident) while checking out only the base
   commit so untrusted PR head code is never built or executed.
-- Validates only GitHub metadata (title, body, milestone, labels, changed
-  paths, PR size, label event timestamp, review comment timestamp) and
+- Validates only GitHub metadata (draft state, base branch, body, milestone,
+  labels, changed paths, PR size, label event timestamp, review comment
+  timestamp) and
   publishes the required `Review gate` commit status to the PR head SHA.
 - Branch protection requires the `Review gate` status context, not the job
   name. Once a second maintainer or bot account exists, the repo can switch to
