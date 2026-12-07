@@ -146,8 +146,9 @@ limiting to per-process memory and return `503` on `/api/pipe/*` while
 - **API / worker to object storage:** AWS SDK for Go v2 over S3-compatible
   endpoints configured via `FLICK_STORAGE_BACKENDS` and
   `FLICK_STORAGE_<NAME>_*` ([env contract](env-contract.md)). API places new
-  objects by remaining headroom and records the backend name on the row; the
-  worker deletes using the job event's `backend` field
+  objects on a fitting backend chosen at random weighted by remaining headroom
+  (`internal/storage/registry.go:Registry.Choose`) and records the backend name
+  on the row; the worker deletes using the job event's `backend` field
   ([event contract](event-contract.md)). Both services must configure the same
   backend names.
 

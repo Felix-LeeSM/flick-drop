@@ -115,8 +115,7 @@ R2.
   asynchronous deletes let the aggregate drift from true bucket usage. Set
   ceilings below provider hard caps (for example 90% of a free tier) so the
   margin absorbs the drift and the delete sweep's lag. Deletion jobs record the
-  backend in the event
-  `backend` field, and per-backend reconciliation cursors
+  backend in the event `backend` field, and per-backend reconciliation cursors
   (`*_reconciliation_cursor_v2`, created on a backend's first reconciliation
   pass) and pending claims (`*_reconciliation_pending_v2`) keep the buckets
   independent.
@@ -165,9 +164,8 @@ inline/object storage bounded by the original request deadline:
 - **Large objects:** Reservations allocate unique staging and final keys under
   `managed/requests/`. `internal/requests/large.go` verifies the bounded actual
   GET length and SHA-256, then PUTs those exact bytes to the stable server-only
-  final key before
-  the accepting transaction (never copying a mutable source after
-  verification). Active reservations protect both keys; submitted requests
+  final key before the accepting transaction (never copying a mutable source
+  after verification). Active reservations protect both keys; submitted requests
   protect only the final key. A failed/lost PUT or losing finalizer never
   deletes the final key. Open loads and verifies the object before consuming;
   a failed read returns `503` without consuming.
@@ -220,8 +218,7 @@ payload cleanup preserves that outcome until expiry, and expiry sweeps purge
 management records and consumed secret metadata after lockout, while an open
 deletes the management record immediately (see Opened Means Forgotten above).
 Cancellation removes the live secret and inline payload in the same transaction
-as any
-object-delete job. No account history or content-retention extension is
+as any object-delete job. No account history or content-retention extension is
 introduced.
 
 Managed S3 payloads live under the exclusive, never-reused
@@ -244,11 +241,11 @@ Managed S3 payloads live under the exclusive, never-reused
   late PUT reappears. No finite PUT completion deadline or permanently
   retained secret tombstone is assumed. Legacy keys and objects outside
   `managed/secrets/` are excluded. Reconciliation removes current objects only;
-  provider versions, replicas,
-  backups, and retention locks remain operator-owned residual risks. Failed
-  listing or blocked deletion must stay visible and retryable and never counts
-  as erasure.
+  provider versions, replicas, backups, and retention locks remain
+  operator-owned residual risks. Failed listing or blocked deletion must stay
+  visible and retryable and never counts as erasure.
 - **Permissions and bucket settings:** Managed storage adds prefix listing to
-  the existing Get/Put/Delete permissions. No new bucket-setting startup gate
-  or automatic policy change is introduced. Provider lifecycle is an optional
-  backstop, not an assumed configuration or deletion SLA.
+  the existing Get/Head/Put/Delete permissions (see "Backend Naming and
+  Permissions" in [env contract](env-contract.md)). No new bucket-setting
+  startup gate or automatic policy change is introduced. Provider lifecycle is
+  an optional backstop, not an assumed configuration or deletion SLA.

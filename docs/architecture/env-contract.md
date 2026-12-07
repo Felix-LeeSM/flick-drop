@@ -100,7 +100,7 @@ rate limiting falls back to per-process memory and only `/api/pipe/*` returns
 | `FLICK_WORKER_DB_PATH` | Retired. No code reads it; superseded by `FLICK_WORKER_DATABASE_URL`. |
 | `FLICK_WORKER_DATABASE_URL` | Required PostgreSQL DSN for the worker-owned `flick_worker` database as the least-privilege `flick_worker` role. Worker fails fast if unset. Local defaults match `compose.yaml` + `scripts/dev/postgres-init.sql`, and `scripts/dev/up.sh` exports them. Kubernetes `deploy/base/worker.yaml` builds it from `Secret/flick-db-worker` `password`, which must be URL-safe. |
 | `FLICK_INTERNAL_API_BASE_URL` | Internal API base URL. |
-| `FLICK_WORKER_METRICS_ADDR` | Worker `/metrics` listen address (`internal/config/config.go`). Default `:9091`; empty string disables the listener. Uses `FLICK_METRICS_TOKEN`. |
+| `FLICK_WORKER_METRICS_ADDR` | Worker `/metrics` listen address (`internal/config/config.go:Load`). Default `:9091`; an empty value falls back to `:9091` (`internal/config/config.go:getenv`), so this variable cannot disable the listener (only `flick-worker migrate` skips it, `cmd/flick-worker/main.go:main`). Uses `FLICK_METRICS_TOKEN`. |
 
 ## Web
 
@@ -143,7 +143,7 @@ value is missing:
 | `FLICK_STORAGE_<NAME>_ENDPOINT` | S3-compatible endpoint (empty uses AWS default). Examples: MinIO `http://localhost:9000`; OCI `https://<namespace>.compat.objectstorage.<region>.oraclecloud.com`; R2 `https://<account>.r2.cloudflarestorage.com`. |
 | `FLICK_STORAGE_<NAME>_REGION` | Region (`us-east-1` default for MinIO, real region for OCI/AWS, `auto` for R2). |
 | `FLICK_STORAGE_<NAME>_BUCKET` | Bucket name (required). |
-| `FLICK_STORAGE_<NAME>_ACCESS_KEY_ID` | Static access key ID (required). |
+| `FLICK_STORAGE_<NAME>_ACCESS_KEY_ID` | Static access key ID (local dev MinIO default `minioadmin` in `compose.yaml` / `scripts/dev/up.sh`; OCI Customer Secret Key; R2 API token). Required (`internal/config/config.go:loadStorageBackends`). |
 | `FLICK_STORAGE_<NAME>_SECRET_ACCESS_KEY` | Static secret access key (required). |
 | `FLICK_STORAGE_<NAME>_PATH_STYLE` | `true` (default) for path-style addressing (MinIO, OCI, R2); `false` for virtual-host style. |
 | `FLICK_STORAGE_<NAME>_MAX_TOTAL_BYTES` | Soft per-backend byte ceiling aggregated from `flick_api` (`db.StorageObjectBytes`). Default `0` (unlimited) is valid only for a single backend; multi-backend configs require positive ceilings. New objects go to a fitting backend chosen at random weighted by remaining headroom (`storage.Registry.Choose`), returning `503 storage_full` when none fits. The check is check-then-act, so concurrent placements can transiently overshoot (see `storage-model.md`). Set below provider hard caps (for example `18000000000`, 90 percent of OCI Always Free 20 GB, or `9000000000`, 90 percent of R2 free 10 GB). |
@@ -158,13 +158,20 @@ value is missing:
   any legacy variable (`FLICK_STORAGE_LARGE_BACKEND`, `FLICK_S3_*`,
   `FLICK_R2_*`) is non-empty (`internal/config/config.go:legacyStorageEnv`).
   See [storage backend rename runbook](../runbook/storage-backend-rename.md).
-- **Required IAM permissions:**
-  - `flick-api`: Presigned PUT signing, `GetObject` (opens and staging copy),
-    `PutObject` (verified request finalize), and `ListObjectsV2` on the
-    exclusive `managed/secrets/` and `managed/requests/` prefixes for
-    reconciliation.
-  - `flick-worker`: `DeleteObject` on every configured backend, so it receives
-    every backend's credentials.
+- **Required IAM permissions:** Every backend's credentials need the same
+  permissions (`internal/storage/registry.go:Registry.Each`,
+  `internal/storage/registry.go:Registry.For`):
+  - `flick-api`: Presigned PUT signing
+    (`internal/storage/presigned.go:Client.PresignPUT`), `HeadObject`
+    (`internal/storage/object.go:Client.Head`, secret finalize), `GetObject`
+    (`internal/storage/object.go:Client.Open`, opens and staging copy),
+    `PutObject` (`internal/storage/object.go:Client.PutStream`, server-only
+    verified request finalize), and `ListObjectsV2`
+    (`internal/storage/list.go:Client.List`) on the exclusive
+    `managed/secrets/` and `managed/requests/` prefixes for reconciliation.
+  - `flick-worker`: `DeleteObject` (`internal/storage/object.go:Client.Delete`)
+    on every configured backend, so it receives every backend's credentials
+    (`cmd/flick-worker/main.go:main`).
 - No startup permission probe runs; listing failures are logged and retried by
   the reaper without blocking uploads or opens. Versioning, retention locks,
   replication, and backups are operator-owned; listing only reconciles current
