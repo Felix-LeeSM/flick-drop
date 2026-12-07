@@ -108,8 +108,8 @@ concurrent final attempt locked it. After `store.go:maxFailedAccessAttempts`
   require `reclaim_enqueued_at is null`. 0 affected rows means the row was
   reaped or claimed for reclaim, or another replica already finalized it, so
   `store.go:Store.activateSecretTx` re-reads the row and treats already-active
-  as idempotent success (no byte recount) and missing rows as
-  `errors.go:ErrNotFound`. Neither `OpenTx` nor `Finalize` holds a row lock
+  as idempotent success (no byte recount) and any other row (missing, or
+  claimed for reclaim) as `errors.go:ErrNotFound`. Neither `OpenTx` nor `Finalize` holds a row lock
   (`FOR UPDATE`) while object `Open`/`Head` runs.
 - Deletion semantics must match the documented residual-risk model.
 - Inject storage, event, and DB dependencies explicitly (`store.go:Store` holds
