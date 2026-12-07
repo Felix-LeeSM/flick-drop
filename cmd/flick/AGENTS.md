@@ -25,13 +25,21 @@ telemetry.
   for `flick send -live` and `flick open <code>`. `cmd/flick/main.go:run` keeps
   both working, prints one stderr deprecation line naming the new form, and
   lists them once at the bottom of usage text.
-- **Live send (`cmd/flick/main.go:sendLive`):** Streams via live transfer and
-  refuses `-ttl`, `-passphrase`, `-generate-passphrase`, and `-share-url`,
-  which only a stored link uses. `-confirm` without `-live` is also refused.
-  Confirmation uses interactive TTY input, `-confirm auto` (first waiting row),
-  or `-confirm <nnn>`. Without a terminal or `-confirm`, fail before `/init` so
-  no room is burned. Stdout prints only the 6-digit code; stderr prints
-  `<server>/#code=<code>` and `flick open '<server>/#code=<code>'`.
+- **Live send (`cmd/flick/main.go:runSend`, `cmd/flick/main.go:sendLive`,
+  `internal/flickcli/pipe.go:LiveSend`):** `cmd/flick/main.go:runSend` refuses
+  `-ttl`, `-passphrase`, `-generate-passphrase`, and `-share-url` with `-live`
+  (which only a stored link uses) and refuses `-confirm` without `-live`.
+  `cmd/flick/main.go:sendLive` validates confirmation (interactive TTY via
+  `cmd/flick/main.go:promptLivePick`, `-confirm auto` for the first waiting
+  row, or `-confirm <nnn>`), fails before `/init` when neither a terminal nor
+  `-confirm` is given so no room is burned, prints the code once the room
+  opens, and delegates to
+  `internal/flickcli/pipe.go:LiveSend`, which refuses oversized text, oversized
+  files, and directories before `/init` and streams the transfer. Without
+  `-json`, stdout carries only the 6-digit code and stderr carries
+  `<server>/#code=<code>` and `flick open '<server>/#code=<code>'`; under
+  `-json`, stderr carries the code and `<server>/#code=<code>` so stdout stays
+  one JSON object.
 - **Open (`cmd/flick/main.go:runOpen`):** Accepts a share link, secret ID,
   6-digit live code (`305817` or `305-817`), or `<server>/#code=<code>`.
   `internal/flickcli/pipe.go:ParseLiveLink` routes live codes to

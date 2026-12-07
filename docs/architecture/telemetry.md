@@ -120,6 +120,11 @@ than cached in process memory:
 - Trace span attributes may carry bounded request metadata (HTTP route
   template, content kind, storage backend, status), never ciphertext,
   passphrases, derived keys, KDF salts, or access proofs.
-- Never include client IPs or delivery IDs in logs, metric labels, or span
-  attributes, and never add a toggle to enable them. See `## Logs` in
-  [security-model.md](security-model.md).
+- API and worker logs (`internal/telemetry/logging.go:NewLogger`), `flick-web`
+  nginx access logs (`web/nginx.conf`, `flick_private` format), metric labels
+  (`internal/telemetry/metrics.go`), and span attributes
+  (`internal/telemetry/tracing.go`) exclude client IPs and delivery IDs; never
+  add a toggle to enable them. Remaining client addresses in nginx error logs
+  (`web/nginx.conf`, `error_log`) and delivery IDs in edge proxy logs are masked
+  by Loki (`deploy/base/monitoring/alloy.yaml`, `loki.process "private"`) before
+  storage. See `## Logs` in [security-model.md](security-model.md#logs).
