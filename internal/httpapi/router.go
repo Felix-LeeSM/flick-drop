@@ -43,11 +43,13 @@ type Server struct {
 	requestCreateLimiter     *rateLimiter
 	managementLimiter        *rateLimiter
 	requestLimiter           *rateLimiter
-	pipeCoordinator          *piperelay.Coordinator
-	pipeInitLimiter          *rateLimiter
-	pipeJoinLimiter          *rateLimiter
-	pipeStatusLimiter        *rateLimiter
-	pipeActionLimiter        *rateLimiter
+	pipeCoordinator           *piperelay.Coordinator
+	pipeInitLimiter           *rateLimiter
+	pipeJoinLimiter           *rateLimiter
+	pipeJoinIPv6PrefixLimiter *rateLimiter
+	pipeJoinGlobalLimiter     *rateLimiter
+	pipeStatusLimiter         *rateLimiter
+	pipeActionLimiter         *rateLimiter
 	tracer                   trace.Tracer
 	// A func keeps the nats package out of httpapi's imports.
 	natsConnected func() bool
@@ -109,6 +111,10 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 		return rl
 	}
 
+	openRate := opts.OpenRatePerMinute
+	if openRate <= 0 {
+		openRate = 10
+	}
 	server := Server{
 		db:                       db,
 		secrets:                  secretStore,
@@ -128,11 +134,13 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 		managementLimiter:        limiter("management", opts.OpenRatePerMinute, perResourceID),
 		// One bucket across request IDs: rotating IDs must not bypass the limit or allocate buckets.
 		requestLimiter:    limiter("request", opts.OpenRatePerMinute, perNetwork),
-		pipeCoordinator:   opts.PipeCoordinator,
-		pipeInitLimiter:   limiter("pipe_init", opts.CreateRatePerMinute, perNetwork),
-		pipeJoinLimiter:   limiter("pipe_join", opts.OpenRatePerMinute, perNetwork),
-		pipeStatusLimiter: limiter("pipe_status", pipeStatusRatePerMinute, perNetwork),
-		pipeActionLimiter: limiter("pipe_action", pipeStatusRatePerMinute, perNetwork),
+		pipeCoordinator:           opts.PipeCoordinator,
+		pipeInitLimiter:           limiter("pipe_init", opts.CreateRatePerMinute, perNetwork),
+		pipeJoinLimiter:           limiter("pipe_join", opts.OpenRatePerMinute, perNetwork),
+		pipeJoinIPv6PrefixLimiter: limiter("pipe_join_v6_48", openRate*pipeJoinIPv6PrefixMultiplier, perNetwork),
+		pipeJoinGlobalLimiter:     limiter("pipe_join_global", pipeJoinGlobalRatePerMinute, perNetwork),
+		pipeStatusLimiter:         limiter("pipe_status", pipeStatusRatePerMinute, perNetwork),
+		pipeActionLimiter:         limiter("pipe_action", pipeStatusRatePerMinute, perNetwork),
 		tracer:            tracer,
 	}
 	if opts.NewJobID != nil {
@@ -173,9 +181,13 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 	})
 	registerPipeRoutes := func(r chi.Router) {
 		r.With(server.pipeInitLimiter.middleware).Post("/init", server.initPipe)
-		// /join is the only call accepting a bare 6-digit code, so it carries the open-rate limit.
+		// /join is the only call accepting a bare 6-digit code, so it carries /64, IPv6 /48, and global caps.
 		// /status long-polls hold a goroutine and socket each, hence their own per-network limit.
-		r.With(server.pipeJoinLimiter.middleware).Post("/join", server.joinPipe)
+		r.With(
+			server.pipeJoinLimiter.middleware,
+			server.pipeJoinIPv6PrefixLimiter.ipv6PrefixMiddleware,
+			server.pipeJoinGlobalLimiter.globalMiddleware,
+		).Post("/join", server.joinPipe)
 		r.With(server.pipeStatusLimiter.middleware).Get("/status", server.statusPipe)
 		r.Group(func(r chi.Router) {
 			r.Use(server.pipeActionLimiter.middleware)

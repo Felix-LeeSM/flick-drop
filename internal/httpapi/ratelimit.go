@@ -209,6 +209,31 @@ func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 	})
 }
 
+// Secondary IPv6 /48 cap so rotating across 65,536 /64 subnets cannot multiply /join budgets.
+func (rl *rateLimiter) ipv6PrefixMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if prefix := rl.clientIPv6Prefix48(r); prefix != "" {
+			if !rl.allowRequest(r.Context(), prefix) {
+				w.Header().Set("Retry-After", "60")
+				writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests, slow down")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (rl *rateLimiter) globalMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !rl.allowRequest(r.Context(), "global") {
+			w.Header().Set("Retry-After", "60")
+			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests, slow down")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // Fail-open to the local budget when Valkey is down.
 func (rl *rateLimiter) allowRequest(ctx context.Context, bucket string) bool {
 	if rl.shared != nil {
@@ -246,6 +271,15 @@ func (rl *rateLimiter) clientNetwork(r *http.Request) string {
 		return ip
 	}
 	return parsed.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
+func (rl *rateLimiter) clientIPv6Prefix48(r *http.Request) string {
+	ip := rl.clientIP(r)
+	parsed := net.ParseIP(ip)
+	if parsed == nil || parsed.To4() != nil {
+		return ""
+	}
+	return parsed.Mask(net.CIDRMask(48, 128)).String() + "/48"
 }
 
 func isTrustedIP(ip string, trusted []*net.IPNet) bool {

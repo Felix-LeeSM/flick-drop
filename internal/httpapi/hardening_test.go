@@ -3,7 +3,11 @@ package httpapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/Felix-LeeSM/flick-drop/internal/piperelay"
 )
 
 // Ingress routes /api straight to flick-api, so nginx headers never reach these responses.
@@ -95,5 +99,56 @@ func TestSecretFinalizeAndPipeActionsAreRateLimited(t *testing.T) {
 	router.ServeHTTP(pipeRec, pipeReq)
 	if pipeRec.Code != http.StatusTooManyRequests {
 		t.Fatalf("pipe receive beyond limit = %d, want 429", pipeRec.Code)
+	}
+}
+
+func TestPipeJoinIPv6Prefix48AndGlobalRateLimits(t *testing.T) {
+	router := NewRouter(nil, nil, Options{OpenRatePerMinute: 2})
+
+	// Rotating /64 subnets inside one /48 must hit the /48 cap (2 * 5 = 10/min).
+	for i := 0; i < 2*pipeJoinIPv6PrefixMultiplier; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/pipe/join", nil)
+		req.RemoteAddr = "[2001:db8:abcd:" + strconv.FormatInt(int64(i+1), 16) + "::1]:12345"
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("IPv6 /48 request %d unexpectedly rate limited", i+1)
+		}
+	}
+	over := httptest.NewRequest(http.MethodPost, "/api/pipe/join", nil)
+	over.RemoteAddr = "[2001:db8:abcd:ffff::1]:12345"
+	overRec := httptest.NewRecorder()
+	router.ServeHTTP(overRec, over)
+	if overRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("IPv6 /48 beyond aggregate cap = %d, want 429", overRec.Code)
+	}
+}
+
+func TestPipeSendRejectsInvalidKindAndOversizedContentLength(t *testing.T) {
+	coord := &piperelay.Coordinator{}
+	router := NewRouter(nil, nil, Options{
+		MaxFileBytes:    1024,
+		PipeCoordinator: coord,
+	})
+
+	badKind := httptest.NewRequest(http.MethodPost, "/api/pipe/send", strings.NewReader("hi"))
+	badKind.Header.Set(pipeCodeHeader, "123456")
+	badKind.Header.Set(pipeSenderHeader, "tok")
+	badKind.Header.Set("Flick-Kind", "executable")
+	badRec := httptest.NewRecorder()
+	router.ServeHTTP(badRec, badKind)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid Flick-Kind status = %d, want 400", badRec.Code)
+	}
+
+	tooBig := httptest.NewRequest(http.MethodPost, "/api/pipe/send", nil)
+	tooBig.ContentLength = 1024*1024 + 1
+	tooBig.Header.Set(pipeCodeHeader, "123456")
+	tooBig.Header.Set(pipeSenderHeader, "tok")
+	tooBig.Header.Set("Flick-Kind", "file")
+	bigRec := httptest.NewRecorder()
+	router.ServeHTTP(bigRec, tooBig)
+	if bigRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized Content-Length status = %d, want 413", bigRec.Code)
 	}
 }

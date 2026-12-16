@@ -247,11 +247,18 @@ implemented.
 - **No burn on rejected receivers:** Wrong 6-digit codes never reach a room
   (the code is the lookup key), so a per-session failed-attempt counter could
   only ever count people who held the right code. Late, extra, declined, idle,
-  room-full (`409 room_full`), or network-full receivers therefore never end or
-  burn a session. Online guessing is bounded only by the `/join` rate limit
-  (per client network) and the 3-minute window; `/join` and `/select` return
-  `410 expired` once the window closes, even before cleanup removes the
-  session.
+  room-full (`409 room_full`, including `MaxTotalJoinsPerRoom` = 30 lifetime
+  joins per room), or network-full receivers therefore never end or burn a
+  session. Online guessing is bounded by the `/join` rate limits (per client
+  network `/64`, an aggregate IPv6 `/48` prefix cap at 5× `FLICK_OPEN_RATE_PER_MIN`,
+  and a 300/min global `/join` budget) plus the 3-minute window; `/join` and
+  `/select` return `410 expired` once the window closes, even before cleanup
+  removes the session.
+- **Stream size and header validation:** `POST /api/pipe/send` caps the relayed
+  request body at `secrets.MaxCiphertextBytes(s.maxFileBytes)` via
+  `http.MaxBytesReader` (returning `413 payload_too_large` on overflow) and
+  validates `Flick-Kind` (`text` or `file`, defaulting empty to `text`,
+  returning `400 bad_request` on unknown values).
 - **Active streams are never burned:** Once streaming begins, `Cancel` returns
   `409 streaming` and `settle` skips the room until `MaxTransferDuration`
   (10 minutes). `Cancel`, TTL settlement, and stream start all use Valkey CAS,

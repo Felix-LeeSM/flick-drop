@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"filippo.io/age"
 
 	"github.com/Felix-LeeSM/flick-drop/internal/piperelay"
+	"github.com/Felix-LeeSM/flick-drop/internal/secrets"
 )
 
 const (
@@ -25,7 +27,9 @@ const (
 	// A receiver whose network died stays listed for up to this hold plus the coordinator's presence timeout.
 	pipeStatusMaxHold = 10 * time.Second
 	// ~6 polls/min per waiting receiver, so about 20 receivers waiting at once behind one NAT or IPv6 /64.
-	pipeStatusRatePerMinute = 120
+	pipeStatusRatePerMinute      = 120
+	pipeJoinIPv6PrefixMultiplier = 5
+	pipeJoinGlobalRatePerMinute  = 300
 	pipeInitBodyMax         = 1024
 	// A hybrid ML-KEM-768 + X25519 recipient (web/src/lib/crypto/age.ts) is 1,959 characters.
 	pipeRecipientMaxChars = 4096
@@ -424,8 +428,22 @@ func (s Server) sendPipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	kind := r.Header.Get("Flick-Kind")
+	kind := strings.TrimSpace(r.Header.Get("Flick-Kind"))
+	if kind == "" {
+		kind = "text"
+	}
+	if kind != "text" && kind != "file" {
+		writeError(w, http.StatusBadRequest, "bad_request", "Flick-Kind must be text or file")
+		return
+	}
 	encryptedFilename := r.Header.Get("Flick-Encrypted-Filename")
+
+	maxStreamBytes := secrets.MaxCiphertextBytes(s.maxFileBytes)
+	if r.ContentLength > maxStreamBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "live stream exceeds maximum allowed size")
+		return
+	}
+	body := http.MaxBytesReader(w, r.Body, maxStreamBytes)
 
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(15 * time.Minute))
@@ -434,9 +452,12 @@ func (s Server) sendPipe(w http.ResponseWriter, r *http.Request) {
 	n, err := s.pipeCoordinator.Send(r.Context(), headers[0], headers[1], piperelay.SessionMetadata{
 		Kind:              kind,
 		EncryptedFilename: encryptedFilename,
-	}, r.Body)
+	}, body)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
 		switch {
+		case errors.As(err, &maxBytesErr):
+			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "live stream exceeds maximum allowed size")
 		case errors.Is(err, piperelay.ErrAlreadyConnected):
 			writeError(w, http.StatusConflict, "already_connected", "sender is already active on this pipe session")
 		case errors.Is(err, io.ErrClosedPipe):

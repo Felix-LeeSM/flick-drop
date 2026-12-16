@@ -1170,3 +1170,26 @@ func TestCoordinator_WaitConcurrentPollCap(t *testing.T) {
 		<-held
 	}
 }
+
+func TestCoordinator_TotalJoinsPerRoomAreCapped(t *testing.T) {
+	coord := newTestCoordinator(t, CoordinatorOptions{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	init, err := coord.Init(ctx)
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	for i := 0; i < MaxTotalJoinsPerRoom; i++ {
+		joined, err := coord.Join(ctx, init.Code, client(byte(i+1)))
+		if err != nil {
+			t.Fatalf("Join %d: %v", i+1, err)
+		}
+		if err := coord.Leave(ctx, init.Code, joined.ConnectionID); err != nil {
+			t.Fatalf("Leave %d: %v", i+1, err)
+		}
+	}
+	if _, err := coord.Join(ctx, init.Code, client(200)); !errors.Is(err, ErrRoomFull) {
+		t.Fatalf("Join beyond MaxTotalJoinsPerRoom = %v, want ErrRoomFull", err)
+	}
+}
