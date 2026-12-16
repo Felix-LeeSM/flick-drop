@@ -419,9 +419,11 @@ func (s Server) receivePipe(w http.ResponseWriter, r *http.Request) {
 
 	_, copyErr = io.Copy(w, pr)
 	if copyErr == nil {
-		if flusher, ok := w.(http.Flusher); ok {
-			flusher.Flush()
+		if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			copyErr = err
 		}
+	}
+	if copyErr == nil {
 		copyErr = r.Context().Err()
 	}
 }
