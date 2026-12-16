@@ -27,10 +27,12 @@ const (
 	// A receiver whose network died stays listed for up to this hold plus the coordinator's presence timeout.
 	pipeStatusMaxHold = 10 * time.Second
 	// ~6 polls/min per waiting receiver, so about 20 receivers waiting at once behind one NAT or IPv6 /64.
-	pipeStatusRatePerMinute      = 120
-	pipeJoinIPv6PrefixMultiplier = 5
-	pipeJoinGlobalRatePerMinute  = 300
-	pipeInitBodyMax              = 1024
+	pipeStatusRatePerMinute       = 120
+	pipeJoinIPv6PrefixMultiplier  = 5
+	pipeJoinGlobalRatePerMinute   = 300
+	pipeInitGlobalRatePerMinute   = 120
+	pipeEncryptedFilenameMaxBytes = 8192
+	pipeInitBodyMax               = 1024
 	// A hybrid ML-KEM-768 + X25519 recipient (web/src/lib/crypto/age.ts) is 1,959 characters.
 	pipeRecipientMaxChars = 4096
 	pipeJoinBodyMax       = pipeRecipientMaxChars + 1024
@@ -446,6 +448,10 @@ func (s Server) sendPipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	encryptedFilename := r.Header.Get("Flick-Encrypted-Filename")
+	if len(encryptedFilename) > pipeEncryptedFilenameMaxBytes {
+		writeError(w, http.StatusBadRequest, "bad_request", "Flick-Encrypted-Filename is too long")
+		return
+	}
 
 	maxStreamBytes := secrets.MaxCiphertextBytes(s.maxFileBytes)
 	if r.ContentLength > maxStreamBytes {
