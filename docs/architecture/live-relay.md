@@ -256,9 +256,15 @@ implemented.
   removes the session.
 - **Stream size and header validation:** `POST /api/pipe/send` caps the relayed
   request body at `secrets.MaxCiphertextBytes(s.maxFileBytes)` via
-  `http.MaxBytesReader` (returning `413 payload_too_large` on overflow) and
+  `http.MaxBytesReader` (returning `413 payload_too_large` on overflow),
   validates `Flick-Kind` (`text` or `file`, defaulting empty to `text`,
-  returning `400 bad_request` on unknown values).
+  returning `400 bad_request` on unknown values), and rejects
+  `Flick-Encrypted-Filename` headers over 8,192 bytes (`400 bad_request`) so
+  oversized headers cannot fail on the internal pod-to-pod hop.
+- **Session creation ceilings:** Active concurrent sessions are capped at
+  `FLICK_PIPE_MAX_CONCURRENT` (default `100`, `429 capacity_exceeded`), and
+  `POST /api/pipe/init` is bounded per client network (`FLICK_CREATE_RATE_PER_MIN`,
+  default `5/min`), per IPv6 `/48` prefix (`5×`), and globally (`120/min`).
 - **Active streams are never burned:** Once streaming begins, `Cancel` returns
   `409 streaming` and `settle` skips the room until `MaxTransferDuration`
   (10 minutes). `Cancel`, TTL settlement, and stream start all use Valkey CAS,

@@ -447,7 +447,10 @@ failed run shows which path broke:
 
 - `health`: `GET /healthz` on the public origin answers 2xx. Behind the
   `deploy/base/ingress.yaml` routing this is the web pod; the API is reached by
-  the next two checks.
+  the next two checks. When `FLICK_CANARY_URL` uses `https://`, `health` also
+  verifies that `/` emits `Strict-Transport-Security` and that a TLS 1.1
+  handshake (`curl --tlsv1.1 --tls-max 1.1`) is rejected, catching out-of-repo
+  ingress or CDN transport regressions automatically.
 - `text`: `flick send` a random 64-character text with the 5-minute minimum
   TTL, `flick open` the link at once, and compare the bytes. This covers the
   inline create/open path.
