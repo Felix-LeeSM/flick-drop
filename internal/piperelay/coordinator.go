@@ -65,6 +65,8 @@ const (
 	MaxPendingPerNetwork = 3
 	// Two leave room for a previous poll still closing; caps goroutines and sockets per connection ID.
 	MaxStatusPollsPerConnection = 2
+	// Two leave room for a previous Wait poll still closing; caps goroutines and sockets per room.
+	MaxWaitPollsPerRoom = 2
 )
 
 // Non-secret; travels only on the pod-to-pod stream request, never through Valkey.
@@ -402,16 +404,15 @@ func (c *Coordinator) Join(ctx context.Context, rawCode string, client JoinClien
 
 func statusAnswer(r *room, connID string) (done, selected bool, err error) {
 	conn := r.conn(connID)
-	if conn != nil {
-		if result := conn.loserResult(); result != nil {
-			return true, false, result
-		}
+	if conn == nil {
+		return true, false, ErrNotFound
+	}
+	if result := conn.loserResult(); result != nil {
+		return true, false, result
 	}
 	switch {
 	case r.ended():
 		return true, false, r.cause()
-	case conn == nil:
-		return true, false, ErrNotFound
 	case conn.Result == resultSelected:
 		return true, true, nil
 	}
@@ -528,6 +529,26 @@ func (c *Coordinator) Wait(ctx context.Context, rawCode, senderToken string, sin
 	if err != nil || snap.Version != since {
 		return snap, err
 	}
+
+	pollID, err := randomToken(connectionIDLengthBytes)
+	if err != nil {
+		return WaitSnapshot{}, fmt.Errorf("generate wait poll id: %w", err)
+	}
+	waitPollsKey := c.waitPollsKey(id)
+	pollLifetime := (max(maxWait, 0) + c.presenceTimeout).Milliseconds()
+	opened, err := acquireWaitPollScript.Run(ctx, c.valkey, []string{waitPollsKey}, MaxWaitPollsPerRoom, pollID, pollLifetime).Int()
+	if err != nil {
+		return WaitSnapshot{}, unavailable(err)
+	}
+	if opened == 0 {
+		return WaitSnapshot{}, ErrPollInProgress
+	}
+	defer func() {
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endRoomTimeout)
+		defer cancel()
+		_ = c.valkey.ZRem(releaseCtx, waitPollsKey, pollID).Err()
+	}()
+
 	hold := time.NewTimer(maxWait)
 	defer hold.Stop()
 	resync := time.NewTicker(resyncInterval)
@@ -634,7 +655,7 @@ func (c *Coordinator) Decline(ctx context.Context, rawCode, senderToken, connID 
 
 // The receiver's own exit: unlike Decline it blocks nothing, and the sender's Wait drops the row at once
 // instead of after PresenceTimeout. The unguessable connection ID is the only credential, so an unknown
-// one answers like an unknown code: /leave has no rate limit and must not reveal which codes are live.
+// one answers like an unknown code so /leave reveals no live or recently ended codes.
 func (c *Coordinator) Leave(ctx context.Context, rawCode, connID string) error {
 	id, err := c.roomIDFor(rawCode)
 	if err != nil {

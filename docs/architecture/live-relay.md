@@ -212,17 +212,20 @@ implemented.
   `Coordinator.Leave` removes the row and bumps the room version so the
   sender's `Wait` drops the row at once instead of after `PresenceTimeout`,
   without blocking future joins. Unknown connection IDs return `ErrNotFound`
-  (`404`, matching unknown codes because `/leave` has no rate limit and must
-  not reveal which codes are live); already-decided or receiving connections
+  (`404`, matching unknown codes so `/leave`, `/status`, and `/receive` do not
+  reveal live or recently ended codes); already-decided or receiving connections
   return `ErrNotPending` (`409`).
-- **Concurrent poll cap:** One connection may hold at most
+- **Concurrent poll caps:** One connection may hold at most
   `MaxStatusPollsPerConnection` (2) open `Status` calls (`409 poll_in_progress`),
   tracked in `{Namespace}polls:{roomID}:{SHA-256(connectionID)}` scored by
   `hold + PresenceTimeout` so crashed replicas' polls expire
-  (`TestCoordinator_DeadReplicaPollStopsCounting`). `/status` is also
-  rate-limited to 120 calls/min per client network
-  (`internal/httpapi/piperelay.go:pipeStatusRatePerMinute`), so a connection ID
-  cannot pile up server goroutines and sockets.
+  (`TestCoordinator_DeadReplicaPollStopsCounting`). One room may hold at most
+  `MaxWaitPollsPerRoom` (2) open `Wait` calls (`409 poll_in_progress`), tracked
+  in `{Namespace}wpolls:{roomID}`. `/status` and the remaining pipe action
+  routes (`/wait`, `/receive`, `/leave`, `/select`, `/decline`, `/cancel`,
+  `/send`) are rate-limited to 120 calls/min per client network
+  (`internal/httpapi/piperelay.go:pipeStatusRatePerMinute`), so a single client
+  cannot pile up server goroutines, sockets, or Valkey reads.
 
 ### Decline, No-Burn Policy, and Active Streams
 

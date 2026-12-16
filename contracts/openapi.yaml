@@ -132,6 +132,11 @@ paths:
       responses:
         "200":
           description: Metadata found.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
           content:
             application/json:
               schema:
@@ -265,6 +270,11 @@ paths:
       responses:
         "200":
           description: Secret finalized and now openable.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
           content:
             application/json:
               schema:
@@ -283,6 +293,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "422":
           description: Uploaded object missing or oversized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limit exceeded (per client network, FLICK_OPEN_RATE_PER_MIN).
           content:
             application/json:
               schema:
@@ -1055,6 +1071,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limit exceeded (per client network, 120/min).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: Live pipe relay is disabled, or its rendezvous store is temporarily unavailable.
   /api/pipe/wait:
@@ -1092,8 +1114,20 @@ paths:
           description: Missing header or invalid since.
         "404":
           description: Rendezvous not found, expired, or wrong sender token.
+        "409":
+          description: "`poll_in_progress`: too many concurrent /wait polls are open for this room."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "410":
           description: Rendezvous expired, cancelled, or closed.
+        "429":
+          description: Rate limit exceeded (per client network, 120/min).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: Live pipe relay is disabled, or its rendezvous store is temporarily unavailable.
   /api/pipe/select:
@@ -1129,6 +1163,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "410":
           description: "`expired`: the 3-minute rendezvous window closed. `cancelled` or `closed`: the session ended."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limit exceeded (per client network, 120/min).
           content:
             application/json:
               schema:
@@ -1169,6 +1209,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "410":
           description: Rendezvous expired, cancelled, or closed.
+        "429":
+          description: Rate limit exceeded (per client network, 120/min).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: Live pipe relay is disabled, or its rendezvous store is temporarily unavailable.
   /api/pipe/leave:
@@ -1196,8 +1242,8 @@ paths:
         "404":
           description: >-
             Rendezvous not found, or the connection is not in it (already left,
-            dropped, or never joined). Both answer the same so this unthrottled
-            call reveals no live code.
+            dropped, or never joined). Both answer the same so /leave reveals no
+            live or recently ended code.
         "409":
           description: >-
             `not_pending`: the connection was already declined, chosen, or not
@@ -1208,6 +1254,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "410":
           description: Rendezvous expired, cancelled, or closed.
+        "429":
+          description: Rate limit exceeded (per client network, 120/min).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: Live pipe relay is disabled, or its rendezvous store is temporarily unavailable.
   /api/pipe/cancel:
@@ -1234,6 +1286,12 @@ paths:
           description: Rendezvous not found, expired, or wrong sender token.
         "409":
           description: "`streaming`: the transfer already started."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limit exceeded (per client network, 120/min).
           content:
             application/json:
               schema:
@@ -1283,6 +1341,12 @@ paths:
           description: Sender already active on this session.
         "410":
           description: Rendezvous expired, cancelled, or closed.
+        "429":
+          description: Rate limit exceeded (per client network, 120/min).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "502":
           description: Stream transfer failed or receiver disconnected.
         "503":

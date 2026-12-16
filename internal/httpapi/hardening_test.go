@@ -46,3 +46,54 @@ func TestRouterRecoversFromHandlerPanic(t *testing.T) {
 		t.Errorf("recovered-panic response X-Content-Type-Options = %q, want nosniff", got)
 	}
 }
+
+func TestSecretsMetadataCarriesNoStore(t *testing.T) {
+	router := NewRouter(nil, nil, Options{PayloadInlineMaxBytes: 1024})
+
+	for _, path := range []string{"/api/secrets", "/api/secrets/does-not-exist"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		if got := resp.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("GET %s Cache-Control = %q, want no-store", path, got)
+		}
+	}
+}
+
+func TestSecretFinalizeAndPipeActionsAreRateLimited(t *testing.T) {
+	router := NewRouter(nil, nil, Options{OpenRatePerMinute: 2})
+
+	for i := 0; i < 2; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/secrets/id-"+string(rune('a'+i))+"/finalize", nil)
+		req.RemoteAddr = "198.51.100.10:12345"
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("finalize request %d unexpectedly rate limited", i+1)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/secrets/id-c/finalize", nil)
+	req.RemoteAddr = "198.51.100.10:12345"
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("3rd finalize request across rotating IDs = %d, want 429", rec.Code)
+	}
+
+	for i := 0; i < pipeStatusRatePerMinute; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/pipe/receive", nil)
+		req.RemoteAddr = "198.51.100.11:12345"
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("pipe receive request %d unexpectedly rate limited", i+1)
+		}
+	}
+	pipeReq := httptest.NewRequest(http.MethodGet, "/api/pipe/receive", nil)
+	pipeReq.RemoteAddr = "198.51.100.11:12345"
+	pipeRec := httptest.NewRecorder()
+	router.ServeHTTP(pipeRec, pipeReq)
+	if pipeRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("pipe receive beyond limit = %d, want 429", pipeRec.Code)
+	}
+}
