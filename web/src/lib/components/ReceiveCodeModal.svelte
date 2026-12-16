@@ -11,6 +11,7 @@ import {
 	ZapIcon
 } from '@lucide/svelte';
 import { Dialog } from 'bits-ui';
+import { defaultLimits } from '#lib/api/config.js';
 import { DEFAULT_API_BASE_URL } from '#lib/api/secrets.js';
 import type { ReceivedPipePayload } from '#lib/components/PipeReceivedSecretView.svelte';
 import ProgressRingLock from '#lib/components/ProgressRingLock.svelte';
@@ -27,7 +28,7 @@ import {
 	normalizePipeCode,
 	PipeRelayError,
 	receivePipeStream,
-	streamToBytes,
+	streamToBlob,
 	streamToText,
 	waitForPipeSelection
 } from '#lib/crypto/pipe.js';
@@ -167,12 +168,12 @@ $effect(() => {
 	if (!previousOpen) {
 		previousOpen = true;
 		reset();
-	}
-	if (initialCode && rawCode === '') {
-		const digits = initialCode.replace(/\D/g, '').slice(0, 6);
-		rawCode = digits;
-		if (digits.length === 6) {
-			void startReceive();
+		if (initialCode) {
+			const digits = initialCode.replace(/\D/g, '').slice(0, 6);
+			rawCode = digits;
+			if (digits.length === 6) {
+				void startReceive();
+			}
 		}
 	}
 });
@@ -222,11 +223,11 @@ async function startReceive(): Promise<void> {
 		return;
 	}
 
-	// A device the sender declined does not even ask again within that session.
-	if (await wasDeclinedCode(normalized)) {
-		currentState = 'declined';
-		return;
-	}
+	// Cancel any in-flight attempt immediately so async checks cannot race with a new submission.
+	leaveWaitingRoom();
+	abortController?.abort();
+	const controller = new AbortController();
+	abortController = controller;
 
 	currentState = 'connecting';
 	ringPhase = 'waiting';
@@ -234,8 +235,19 @@ async function startReceive(): Promise<void> {
 	verifyCode = '';
 	statusKey = 'connectingStatus';
 	errorMessage = '';
-	const controller = new AbortController();
-	abortController = controller;
+
+	// A device the sender declined does not even ask again within that session.
+	if (await wasDeclinedCode(normalized)) {
+		if (controller.signal.aborted || abortController !== controller || !open) {
+			return;
+		}
+		currentState = 'declined';
+		return;
+	}
+	if (controller.signal.aborted || abortController !== controller || !open) {
+		return;
+	}
+
 	const attempt: ReceiveAttempt = {
 		normalized,
 		signal: controller.signal,
@@ -319,21 +331,21 @@ async function storeReceived(
 	code: string,
 	signal: AbortSignal
 ): Promise<{ doneState: 'done-file' | 'done-text'; payload: ReceivedPipePayload } | null> {
+	const maxBytes = defaultLimits().maxFileBytes;
 	if (result.kind !== 'file') {
-		receivedText = await streamToText(decryptedStream);
+		receivedText = await streamToText(decryptedStream, maxBytes);
 		decrypted = true;
 		return {
 			doneState: 'done-text',
 			payload: { kind: 'text', code, text: receivedText }
 		};
 	}
-	const bytes = await streamToBytes(decryptedStream);
-	receivedFileSize = bytes.length;
+	const { blob, size } = await streamToBlob(decryptedStream, maxBytes);
+	receivedFileSize = size;
 	receivedFileName = await decryptFilename(result.encryptedFilename, identity);
 	if (signal.aborted) {
 		return null;
 	}
-	const blob = new Blob([bytes as Uint8Array<ArrayBuffer>]);
 	receivedFileBlob = blob;
 	decrypted = true;
 	if (!onCodeReceived) {
@@ -346,7 +358,7 @@ async function storeReceived(
 			code,
 			fileBlob: blob,
 			fileName: receivedFileName,
-			fileSize: bytes.length
+			fileSize: size
 		}
 	};
 }
