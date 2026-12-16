@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/Felix-LeeSM/flick-drop/internal/piperelay"
+	"github.com/Felix-LeeSM/flick-drop/internal/requests"
 )
 
 // Ingress routes /api straight to flick-api, so nginx headers never reach these responses.
@@ -106,7 +109,7 @@ func TestPipeJoinIPv6Prefix48AndGlobalRateLimits(t *testing.T) {
 	router := NewRouter(nil, nil, Options{OpenRatePerMinute: 2})
 
 	// Rotating /64 subnets inside one /48 must hit the /48 cap (2 * 5 = 10/min).
-	for i := 0; i < 2*pipeJoinIPv6PrefixMultiplier; i++ {
+	for i := 0; i < 2*ipv6PrefixMultiplier; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/api/pipe/join", nil)
 		req.RemoteAddr = "[2001:db8:abcd:" + strconv.FormatInt(int64(i+1), 16) + "::1]:12345"
 		rec := httptest.NewRecorder()
@@ -187,7 +190,7 @@ func TestCreateInitIPv6Prefix48AndSecretMetadataRateLimits(t *testing.T) {
 	router := NewRouter(nil, nil, Options{CreateRatePerMinute: 2})
 
 	for _, path := range []string{"/api/pipe/init", "/api/secrets"} {
-		for i := 0; i < 2*createIPv6PrefixMultiplier; i++ {
+		for i := 0; i < 2*ipv6PrefixMultiplier; i++ {
 			req := httptest.NewRequest(http.MethodPost, path, nil)
 			req.RemoteAddr = "[2001:db8:cafe:" + strconv.FormatInt(int64(i+1), 16) + "::1]:12345"
 			rec := httptest.NewRecorder()
@@ -221,5 +224,65 @@ func TestCreateInitIPv6Prefix48AndSecretMetadataRateLimits(t *testing.T) {
 	metaRouter.ServeHTTP(overMetaRec, overMeta)
 	if overMetaRec.Code != http.StatusTooManyRequests {
 		t.Fatalf("GET /api/secrets/{id} beyond limit = %d, want 429", overMetaRec.Code)
+	}
+}
+
+func TestAllPublicAPIRoutesEnforceRateLimiting(t *testing.T) {
+	// Every public /api/* route except explicitly allowlisted static config must hit 429 under load.
+	allowlist := map[string]bool{
+		"GET /api/config": true,
+	}
+
+	router := NewRouter(nil, nil, Options{
+		OpenRatePerMinute:   2,
+		CreateRatePerMinute: 2,
+		RequestStore:        &requests.Store{},
+		PipeCoordinator:     &piperelay.Coordinator{},
+	})
+	routes, ok := router.(chi.Routes)
+	if !ok {
+		t.Fatalf("router %T does not implement chi.Routes", router)
+	}
+
+	var checked int
+	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if !strings.HasPrefix(route, "/api/") {
+			return nil
+		}
+		key := method + " " + route
+		if allowlist[key] {
+			return nil
+		}
+		checked++
+
+		// Fresh router per route so shared buckets (e.g. pipe_action) never mask another route's wiring.
+		fresh := NewRouter(nil, nil, Options{
+			OpenRatePerMinute:   2,
+			CreateRatePerMinute: 2,
+			RequestStore:        &requests.Store{},
+			PipeCoordinator:     &piperelay.Coordinator{},
+		})
+		path := strings.ReplaceAll(route, "{id}", "test-id-123")
+		hit429 := false
+		for i := 0; i <= pipeStatusRatePerMinute; i++ {
+			req := httptest.NewRequest(method, path, nil)
+			req.RemoteAddr = "198.51.100.200:12345"
+			rec := httptest.NewRecorder()
+			fresh.ServeHTTP(rec, req)
+			if rec.Code == http.StatusTooManyRequests {
+				hit429 = true
+				break
+			}
+		}
+		if !hit429 {
+			t.Errorf("public route %s did not return 429 after %d requests (missing rate limiter?)", key, pipeStatusRatePerMinute+1)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("chi.Walk: %v", err)
+	}
+	if checked < 20 {
+		t.Fatalf("checked only %d public /api/* routes, expected >= 20", checked)
 	}
 }

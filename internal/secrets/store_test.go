@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -539,14 +540,91 @@ func TestMaxPlaintextBytesInvertsMaxCiphertextBytes(t *testing.T) {
 	}
 }
 
-func TestStoreMetadata_LockedInlineReturnsConsumedAndPendingReturnsNotFound(t *testing.T) {
+func TestStore_SecretVisibilityMatrix(t *testing.T) {
 	ctx := context.Background()
 	conn := openTestDB(t, ctx)
-	store := newTestStore(t, conn)
-	now := time.Date(2026, 6, 17, 10, 0, 0, 0, time.UTC)
-	store.SetNowForTest(func() time.Time { return now })
+	mock := newMockObjectStore()
+	store := newLargeTestStore(t, conn, mock)
+	baseNow := time.Date(2026, 6, 17, 10, 0, 0, 0, time.UTC)
 
-	created, err := store.Create(ctx, CreateInput{
+	seed := func(t *testing.T, id, backend, state string, consumedAt *time.Time, expiresAt time.Time, withPayload bool) {
+		t.Helper()
+		storageKey := id
+		if backend != StorageSQLite {
+			storageKey = "managed/secrets/" + id
+			mock.objects[storageKey] = testBody
+		}
+		var consumed sql.NullTime
+		if consumedAt != nil {
+			consumed = sql.NullTime{Time: *consumedAt, Valid: true}
+		}
+		if _, err := conn.ExecContext(ctx, `insert into secrets (
+			id, kind, storage_backend, storage_key, state, size_bytes, max_views,
+			created_at, updated_at, expires_at, consumed_at
+		) values ($1, $2, $3, $4, $5, $6, 1, $7, $7, $8, $9)`,
+			id, KindText, backend, storageKey, state, testBodyLen, baseNow, expiresAt, consumed,
+		); err != nil {
+			t.Fatalf("insert secret %s: %v", id, err)
+		}
+		if withPayload {
+			if _, err := conn.ExecContext(ctx, `insert into secret_payloads (secret_id, ciphertext, created_at) values ($1, $2, $3)`, id, testBody, baseNow); err != nil {
+				t.Fatalf("insert payload %s: %v", id, err)
+			}
+		}
+	}
+
+	lockedAt := baseNow.Add(time.Minute)
+	future := baseNow.Add(time.Hour)
+	past := baseNow.Add(-time.Minute)
+
+	cases := []struct {
+		name        string
+		backend     string
+		state       string
+		consumedAt  *time.Time
+		expiresAt   time.Time
+		withPayload bool
+		wantErr     error
+	}{
+		{name: "inline active", backend: StorageSQLite, state: "active", expiresAt: future, withPayload: true, wantErr: nil},
+		{name: "inline locked (payload deleted)", backend: StorageSQLite, state: "active", consumedAt: &lockedAt, expiresAt: future, withPayload: false, wantErr: ErrConsumed},
+		{name: "inline expired", backend: StorageSQLite, state: "active", expiresAt: past, withPayload: true, wantErr: ErrExpired},
+		{name: "inline purged without consumed_at", backend: StorageSQLite, state: "active", expiresAt: future, withPayload: false, wantErr: ErrNotFound},
+		{name: "inline pending_upload", backend: StorageSQLite, state: "pending_upload", expiresAt: future, withPayload: true, wantErr: ErrNotFound},
+		{name: "object active", backend: testBackend, state: "active", expiresAt: future, withPayload: false, wantErr: nil},
+		{name: "object pending_upload", backend: testBackend, state: "pending_upload", expiresAt: future, withPayload: false, wantErr: ErrNotFound},
+		{name: "object locked", backend: testBackend, state: "active", consumedAt: &lockedAt, expiresAt: future, withPayload: false, wantErr: ErrConsumed},
+		{name: "object expired", backend: testBackend, state: "active", expiresAt: past, withPayload: false, wantErr: ErrExpired},
+	}
+
+	store.SetNowForTest(func() time.Time { return baseNow })
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := fmt.Sprintf("matrix-%02d", i)
+			seed(t, id, tc.backend, tc.state, tc.consumedAt, tc.expiresAt, tc.withPayload)
+
+			_, metaErr := store.Metadata(ctx, id)
+			if !errors.Is(metaErr, tc.wantErr) {
+				t.Errorf("Metadata(%s) = %v, want %v", tc.name, metaErr, tc.wantErr)
+			}
+
+			tx, err := conn.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatalf("begin tx: %v", err)
+			}
+			opened, openErr := store.OpenTx(ctx, tx, id, "")
+			if opened.Body != nil {
+				_ = opened.Body.Close()
+			}
+			_ = tx.Rollback()
+			if !errors.Is(openErr, tc.wantErr) {
+				t.Errorf("OpenTx(%s) = %v, want %v", tc.name, openErr, tc.wantErr)
+			}
+		})
+	}
+
+	// End-to-end 5 wrong proofs lock an inline Model A secret and Metadata must return ErrConsumed (410).
+	lockedModelA, err := store.Create(ctx, CreateInput{
 		Kind:            KindText,
 		Ciphertext:      testBody,
 		SizeBytes:       testBodyLen,
@@ -557,39 +635,55 @@ func TestStoreMetadata_LockedInlineReturnsConsumedAndPendingReturnsNotFound(t *t
 		WrappedIdentity: testWrappedIdentity,
 	})
 	if err != nil {
-		t.Fatalf("create model A inline secret: %v", err)
+		t.Fatalf("create model A secret: %v", err)
 	}
-
-	// 5 wrong proofs lock the inline secret and delete secret_payloads; Metadata must return ErrConsumed (410).
 	for i := 0; i < maxFailedAccessAttempts; i++ {
 		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
-			t.Fatalf("begin tx %d: %v", i, err)
+			t.Fatalf("begin failed-attempt tx %d: %v", i, err)
 		}
-		_, err = store.OpenTx(ctx, tx, created.ID, "wrong-proof-hash")
+		_, err = store.OpenTx(ctx, tx, lockedModelA.ID, "wrong-proof-hash")
 		if !errors.Is(err, ErrInvalidAccess) {
 			_ = tx.Rollback()
 			t.Fatalf("attempt %d: err = %v, want ErrInvalidAccess", i+1, err)
 		}
 		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit tx %d: %v", i, err)
+			t.Fatalf("commit failed-attempt tx %d: %v", i, err)
 		}
 	}
-	if _, err := store.Metadata(ctx, created.ID); !errors.Is(err, ErrConsumed) {
-		t.Fatalf("Metadata on locked inline secret = %v, want ErrConsumed", err)
+	if _, err := store.Metadata(ctx, lockedModelA.ID); !errors.Is(err, ErrConsumed) {
+		t.Errorf("Metadata after 5 failed attempts = %v, want ErrConsumed", err)
 	}
 
-	// Unfinalized pending_upload secret must return ErrNotFound (404) from Metadata.
-	pendingID := "pending-secret-id-0001"
-	if _, err := conn.ExecContext(ctx, `insert into secrets (
-		id, kind, storage_backend, storage_key, state, size_bytes, max_views,
-		created_at, updated_at, expires_at
-	) values ($1, $2, 'oci', 'managed/secrets/pending', 'pending_upload', 4096, 1, $3, $3, $4)`,
-		pendingID, KindFile, now, now.Add(time.Hour),
-	); err != nil {
-		t.Fatalf("insert pending_upload secret: %v", err)
+	// Opened secrets delete the row completely, so both Metadata and OpenTx return ErrNotFound.
+	created, err := store.Create(ctx, CreateInput{
+		Kind:       KindText,
+		Ciphertext: testBody,
+		SizeBytes:  testBodyLen,
+		TTLSeconds: 600,
+		MaxViews:   1,
+	})
+	if err != nil {
+		t.Fatalf("create opened secret: %v", err)
 	}
-	if _, err := store.Metadata(ctx, pendingID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("Metadata on pending_upload secret = %v, want ErrNotFound", err)
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin open tx: %v", err)
+	}
+	if _, err := store.OpenTx(ctx, tx, created.ID, ""); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("OpenTx: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit open tx: %v", err)
+	}
+	if _, err := store.Metadata(ctx, created.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Metadata after open = %v, want ErrNotFound", err)
+	}
+	tx2, _ := conn.BeginTx(ctx, nil)
+	_, err = store.OpenTx(ctx, tx2, created.ID, "")
+	_ = tx2.Rollback()
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("OpenTx after open = %v, want ErrNotFound", err)
 	}
 }

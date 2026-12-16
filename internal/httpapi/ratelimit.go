@@ -32,7 +32,11 @@ type rateLimiter struct {
 	// Valkey has one keyspace; name separates limiters in it.
 	name   string
 	shared *sharedBuckets
+	// Optional secondary IPv6 /48 cap attached by default to perNetwork limiters.
+	ipv6Prefix *rateLimiter
 }
+
+const ipv6PrefixMultiplier = 5
 
 // Every limiter refills fully within a minute; the security model caps key lifetime at 10 minutes.
 const sharedBucketTTL = 2 * time.Minute
@@ -205,15 +209,8 @@ func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 			writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests, slow down")
 			return
 		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// Secondary IPv6 /48 cap so rotating across 65,536 /64 subnets cannot multiply /join budgets.
-func (rl *rateLimiter) ipv6PrefixMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if prefix := rl.clientIPv6Prefix48(r); prefix != "" {
-			if !rl.allowRequest(r.Context(), prefix) {
+		if rl.ipv6Prefix != nil {
+			if prefix := rl.clientIPv6Prefix48(r); prefix != "" && !rl.ipv6Prefix.allowRequest(r.Context(), prefix) {
 				w.Header().Set("Retry-After", "60")
 				writeError(w, http.StatusTooManyRequests, "rate_limited", "too many requests, slow down")
 				return

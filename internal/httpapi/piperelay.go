@@ -28,7 +28,6 @@ const (
 	pipeStatusMaxHold = 10 * time.Second
 	// ~6 polls/min per waiting receiver, so about 20 receivers waiting at once behind one NAT or IPv6 /64.
 	pipeStatusRatePerMinute       = 120
-	pipeJoinIPv6PrefixMultiplier  = 5
 	pipeJoinGlobalRatePerMinute   = 300
 	pipeInitGlobalRatePerMinute   = 120
 	pipeEncryptedFilenameMaxBytes = 8192
