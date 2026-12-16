@@ -125,7 +125,7 @@ func writePipeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, piperelay.ErrNetworkFull):
 		writeError(w, http.StatusConflict, "network_full", "too many devices from this network are waiting on this code")
 	case errors.Is(err, piperelay.ErrPollInProgress):
-		writeError(w, http.StatusConflict, "poll_in_progress", "this device already has a status poll open")
+		writeError(w, http.StatusConflict, "poll_in_progress", "too many concurrent polls open")
 	case errors.Is(err, piperelay.ErrAwaitingDecision):
 		writeError(w, http.StatusConflict, "awaiting_decision", "the sender has not picked this device yet")
 	case errors.Is(err, piperelay.ErrNotPending):

@@ -1150,16 +1150,19 @@ func TestCoordinator_WaitConcurrentPollCap(t *testing.T) {
 		}()
 	}
 
+	id, err := coord.roomIDFor(init.Code)
+	if err != nil {
+		t.Fatalf("roomIDFor: %v", err)
+	}
 	deadline := time.Now().Add(2 * time.Second)
-	for {
-		_, err := coord.Wait(ctx, init.Code, init.SenderToken, first.Version, 100*time.Millisecond)
-		if errors.Is(err, ErrPollInProgress) {
-			break
-		}
+	for coord.valkey.ZCard(ctx, coord.waitPollsKey(id)).Val() < MaxWaitPollsPerRoom {
 		if time.Now().After(deadline) {
-			t.Fatalf("Wait beyond MaxWaitPollsPerRoom = %v, want ErrPollInProgress", err)
+			t.Fatalf("wait polls did not reach %d", MaxWaitPollsPerRoom)
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := coord.Wait(ctx, init.Code, init.SenderToken, first.Version, 100*time.Millisecond); !errors.Is(err, ErrPollInProgress) {
+		t.Fatalf("Wait beyond MaxWaitPollsPerRoom = %v, want ErrPollInProgress", err)
 	}
 
 	releaseHold()

@@ -61,7 +61,7 @@ protocol, Valkey schema, presence-lease, and pod-to-pod stream details live in
   `Coordinator.Leave` (`POST /api/pipe/leave`, authorized by connection ID)
   drops a waiting connection immediately on receiver exit, blocks nothing,
   returns `ErrNotFound` for unknown connection IDs (identical to unknown codes
-  so unthrottled calls leak no live codes), and returns `ErrNotPending` if
+  so calls reveal no live or recently ended codes), and returns `ErrNotPending` if
   already declined, chosen, not chosen, or receiving.
 - **Residual risk:** A holder of the 6-digit code who keeps polling `Status`
   retains slots up to `MaxPendingPerNetwork` per network; the sender can

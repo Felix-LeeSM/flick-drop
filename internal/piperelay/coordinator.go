@@ -655,7 +655,7 @@ func (c *Coordinator) Decline(ctx context.Context, rawCode, senderToken, connID 
 
 // The receiver's own exit: unlike Decline it blocks nothing, and the sender's Wait drops the row at once
 // instead of after PresenceTimeout. The unguessable connection ID is the only credential, so an unknown
-// one answers like an unknown code: /leave has no rate limit and must not reveal which codes are live.
+// one answers like an unknown code so /leave reveals no live or recently ended codes.
 func (c *Coordinator) Leave(ctx context.Context, rawCode, connID string) error {
 	id, err := c.roomIDFor(rawCode)
 	if err != nil {
