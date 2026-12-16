@@ -156,9 +156,7 @@ const normalStatusMessages = $derived(
 const waitingNotice = $derived(normalStatusMessages.has(statusText) ? '' : statusText);
 
 let directReceiveUrl = $derived(
-	typeof window === 'undefined'
-		? `https://flick.drop/#code=${code}`
-		: `${window.location.origin}/#code=${code}`
+	typeof window === 'undefined' ? `/#code=${code}` : `${window.location.origin}/#code=${code}`
 );
 </script>
 

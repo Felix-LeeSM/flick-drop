@@ -32,7 +32,10 @@ export async function decryptPipeFilename(identity: string, encrypted: string): 
 	return new TextDecoder('utf-8', { fatal: true }).decode(plaintext);
 }
 
-export async function streamToBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+async function readStreamChunks(
+	stream: ReadableStream<Uint8Array>,
+	maxBytes?: number
+): Promise<{ chunks: Uint8Array[]; totalLength: number }> {
 	const reader = stream.getReader();
 	const chunks: Uint8Array[] = [];
 	let totalLength = 0;
@@ -43,11 +46,27 @@ export async function streamToBytes(stream: ReadableStream<Uint8Array>): Promise
 			break;
 		}
 		if (value) {
-			chunks.push(value);
 			totalLength += value.length;
+			if (maxBytes !== undefined && totalLength > maxBytes) {
+				await reader.cancel().catch(() => undefined);
+				throw new PipeRelayError(
+					'payload_too_large',
+					413,
+					`Received payload exceeds the ${maxBytes}-byte limit`
+				);
+			}
+			chunks.push(value);
 		}
 	}
 
+	return { chunks, totalLength };
+}
+
+export async function streamToBytes(
+	stream: ReadableStream<Uint8Array>,
+	maxBytes?: number
+): Promise<Uint8Array> {
+	const { chunks, totalLength } = await readStreamChunks(stream, maxBytes);
 	const result = new Uint8Array(totalLength);
 	let offset = 0;
 	for (const chunk of chunks) {
@@ -57,8 +76,22 @@ export async function streamToBytes(stream: ReadableStream<Uint8Array>): Promise
 	return result;
 }
 
-export async function streamToText(stream: ReadableStream<Uint8Array>): Promise<string> {
-	const bytes = await streamToBytes(stream);
+export async function streamToBlob(
+	stream: ReadableStream<Uint8Array>,
+	maxBytes?: number
+): Promise<{ blob: Blob; size: number }> {
+	const { chunks, totalLength } = await readStreamChunks(stream, maxBytes);
+	return {
+		blob: new Blob(chunks as Uint8Array<ArrayBuffer>[]),
+		size: totalLength
+	};
+}
+
+export async function streamToText(
+	stream: ReadableStream<Uint8Array>,
+	maxBytes?: number
+): Promise<string> {
+	const bytes = await streamToBytes(stream, maxBytes);
 	return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
@@ -394,6 +427,23 @@ export type SendPipeOptions = {
 	signal?: AbortSignal;
 };
 
+function shouldStreamPipeBody(normalized: string): boolean {
+	if (normalized.startsWith('https://')) {
+		return true;
+	}
+	if (normalized.startsWith('http://')) {
+		return false;
+	}
+	if (typeof window !== 'undefined' && window.location?.href) {
+		try {
+			return new URL(`${normalized}/api/pipe/send`, window.location.href).protocol === 'https:';
+		} catch {
+			return false;
+		}
+	}
+	return false;
+}
+
 export async function sendPipeStream(options: SendPipeOptions): Promise<number> {
 	const {
 		baseUrl,
@@ -421,10 +471,8 @@ export async function sendPipeStream(options: SendPipeOptions): Promise<number> 
 
 	// Chromium streams request bodies only over HTTP/2 and a failed fetch consumes the stream,
 	// so buffer for non-https targets (plaintext HTTP/1.1 local dev).
-	const streamRequestBody = normalized.startsWith('https');
-	const body: BodyInit = streamRequestBody
-		? stream
-		: new Blob([(await streamToBytes(stream)) as Uint8Array<ArrayBuffer>]);
+	const streamRequestBody = shouldStreamPipeBody(normalized);
+	const body: BodyInit = streamRequestBody ? stream : (await streamToBlob(stream)).blob;
 
 	const init: RequestInit = { method: 'POST', headers, body, signal };
 	if (streamRequestBody) {

@@ -15,6 +15,7 @@ import {
 	receivePipeStream,
 	selectPipeConnection,
 	sendPipeStream,
+	streamToBlob,
 	streamToBytes,
 	streamToText,
 	waitForPipeSelection,
@@ -509,5 +510,98 @@ describe('client API hooks', () => {
 			reason: 'not_selected',
 			message: 'The sender chose another device.'
 		});
+	});
+
+	it('sendPipeStream streams relative baseUrl over https origins and buffers over http', async () => {
+		const originalWindow = globalThis.window;
+		try {
+			const makeStream = () =>
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(new Uint8Array([1, 2, 3]));
+						controller.close();
+					}
+				});
+
+			Object.defineProperty(globalThis, 'window', {
+				configurable: true,
+				value: { location: { href: 'https://flick.example.com/' } }
+			});
+			let httpsInit: RequestInit | undefined;
+			await sendPipeStream({
+				baseUrl: '/',
+				code: '123456',
+				senderToken: 'tok',
+				stream: makeStream(),
+				fetcher: (_url, init) => {
+					httpsInit = init;
+					return Promise.resolve(
+						new Response(JSON.stringify({ status: 'completed', bytes_transferred: 3 }), {
+							status: 200
+						})
+					);
+				}
+			});
+			expect(httpsInit?.body).toBeInstanceOf(ReadableStream);
+			expect((httpsInit as RequestInit & { duplex?: string })?.duplex).toBe('half');
+
+			Object.defineProperty(globalThis, 'window', {
+				configurable: true,
+				value: { location: { href: 'http://localhost:5173/' } }
+			});
+			let httpInit: RequestInit | undefined;
+			await sendPipeStream({
+				baseUrl: '/',
+				code: '123456',
+				senderToken: 'tok',
+				stream: makeStream(),
+				fetcher: (_url, init) => {
+					httpInit = init;
+					return Promise.resolve(
+						new Response(JSON.stringify({ status: 'completed', bytes_transferred: 3 }), {
+							status: 200
+						})
+					);
+				}
+			});
+			expect(httpInit?.body).toBeInstanceOf(Blob);
+			expect((httpInit as RequestInit & { duplex?: string })?.duplex).toBeUndefined();
+		} finally {
+			Object.defineProperty(globalThis, 'window', {
+				configurable: true,
+				value: originalWindow
+			});
+		}
+	});
+
+	it('streamToBlob and streamToBytes cancel and throw when maxBytes is exceeded', async () => {
+		let cancelled = false;
+		const makeOversized = () =>
+			new ReadableStream<Uint8Array>({
+				pull(controller) {
+					controller.enqueue(new Uint8Array(64));
+				},
+				cancel() {
+					cancelled = true;
+				}
+			});
+
+		await expect(streamToBlob(makeOversized(), 100)).rejects.toMatchObject({
+			name: 'PipeRelayError',
+			reason: 'payload_too_large',
+			status: 413
+		});
+		expect(cancelled).toBe(true);
+
+		const small = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array([10, 20]));
+				controller.enqueue(new Uint8Array([30]));
+				controller.close();
+			}
+		});
+		const { blob, size } = await streamToBlob(small, 10);
+		expect(size).toBe(3);
+		expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([10, 20, 30]));
 	});
 });
