@@ -457,9 +457,14 @@ func (c *Coordinator) Status(ctx context.Context, rawCode, connID string, maxWai
 	if opened == 0 {
 		return false, ErrPollInProgress
 	}
+	terminal := false
 	defer func() {
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endRoomTimeout)
 		defer cancel()
+		if terminal {
+			_ = c.valkey.ZRem(releaseCtx, leaseKeys[1], pollID).Err()
+			return
+		}
 		_ = releaseLeaseScript.Run(releaseCtx, c.valkey, leaseKeys, c.presenceTimeout.Milliseconds(), pollID).Err()
 	}()
 
@@ -478,7 +483,8 @@ func (c *Coordinator) Status(ctx context.Context, rawCode, connID string, maxWai
 			if err != nil {
 				return false, err
 			}
-			_, selected, err := statusAnswer(&r, connID)
+			done, selected, err := statusAnswer(&r, connID)
+			terminal = done
 			return selected, err
 		case <-changed:
 		case <-resync.C:
@@ -488,6 +494,7 @@ func (c *Coordinator) Status(ctx context.Context, rawCode, connID string, maxWai
 			return false, err
 		}
 		if done, selected, err := statusAnswer(&r, connID); done {
+			terminal = true
 			return selected, err
 		}
 	}

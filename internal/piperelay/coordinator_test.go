@@ -83,8 +83,10 @@ func startReceive(ctx context.Context, coord *Coordinator, code, connID string) 
 			out <- receiveResult{err: err}
 			return
 		}
-		defer cleanup()
+		var readErr error
+		defer func() { cleanup(readErr) }()
 		body, err := io.ReadAll(pr)
+		readErr = err
 		out <- receiveResult{body: body, meta: meta, err: err}
 	}()
 	return out
