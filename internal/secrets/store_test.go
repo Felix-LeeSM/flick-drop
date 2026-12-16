@@ -543,14 +543,16 @@ func TestMaxPlaintextBytesInvertsMaxCiphertextBytes(t *testing.T) {
 func TestStore_SecretVisibilityMatrix(t *testing.T) {
 	ctx := context.Background()
 	conn := openTestDB(t, ctx)
-	store := newTestStore(t, conn)
+	mock := newMockObjectStore()
+	store := newLargeTestStore(t, conn, mock)
 	baseNow := time.Date(2026, 6, 17, 10, 0, 0, 0, time.UTC)
 
 	seed := func(t *testing.T, id, backend, state string, consumedAt *time.Time, expiresAt time.Time, withPayload bool) {
 		t.Helper()
-		var storageKey sql.NullString
+		storageKey := id
 		if backend != StorageSQLite {
-			storageKey = sql.NullString{String: "managed/secrets/" + id, Valid: true}
+			storageKey = "managed/secrets/" + id
+			mock.objects[storageKey] = testBody
 		}
 		var consumed sql.NullTime
 		if consumedAt != nil {
@@ -565,7 +567,7 @@ func TestStore_SecretVisibilityMatrix(t *testing.T) {
 			t.Fatalf("insert secret %s: %v", id, err)
 		}
 		if withPayload {
-			if _, err := conn.ExecContext(ctx, `insert into secret_payloads (secret_id, ciphertext) values ($1, $2)`, id, testBody); err != nil {
+			if _, err := conn.ExecContext(ctx, `insert into secret_payloads (secret_id, ciphertext, created_at) values ($1, $2, $3)`, id, testBody, baseNow); err != nil {
 				t.Fatalf("insert payload %s: %v", id, err)
 			}
 		}
@@ -589,10 +591,10 @@ func TestStore_SecretVisibilityMatrix(t *testing.T) {
 		{name: "inline expired", backend: StorageSQLite, state: "active", expiresAt: past, withPayload: true, wantErr: ErrExpired},
 		{name: "inline purged without consumed_at", backend: StorageSQLite, state: "active", expiresAt: future, withPayload: false, wantErr: ErrNotFound},
 		{name: "inline pending_upload", backend: StorageSQLite, state: "pending_upload", expiresAt: future, withPayload: true, wantErr: ErrNotFound},
-		{name: "object active", backend: "oci", state: "active", expiresAt: future, withPayload: false, wantErr: nil},
-		{name: "object pending_upload", backend: "oci", state: "pending_upload", expiresAt: future, withPayload: false, wantErr: ErrNotFound},
-		{name: "object locked", backend: "oci", state: "active", consumedAt: &lockedAt, expiresAt: future, withPayload: false, wantErr: ErrConsumed},
-		{name: "object expired", backend: "oci", state: "active", expiresAt: past, withPayload: false, wantErr: ErrExpired},
+		{name: "object active", backend: testBackend, state: "active", expiresAt: future, withPayload: false, wantErr: nil},
+		{name: "object pending_upload", backend: testBackend, state: "pending_upload", expiresAt: future, withPayload: false, wantErr: ErrNotFound},
+		{name: "object locked", backend: testBackend, state: "active", consumedAt: &lockedAt, expiresAt: future, withPayload: false, wantErr: ErrConsumed},
+		{name: "object expired", backend: testBackend, state: "active", expiresAt: past, withPayload: false, wantErr: ErrExpired},
 	}
 
 	store.SetNowForTest(func() time.Time { return baseNow })
@@ -610,12 +612,47 @@ func TestStore_SecretVisibilityMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatalf("begin tx: %v", err)
 			}
-			_, openErr := store.OpenTx(ctx, tx, id, "")
+			opened, openErr := store.OpenTx(ctx, tx, id, "")
+			if opened.Body != nil {
+				_ = opened.Body.Close()
+			}
 			_ = tx.Rollback()
 			if !errors.Is(openErr, tc.wantErr) {
 				t.Errorf("OpenTx(%s) = %v, want %v", tc.name, openErr, tc.wantErr)
 			}
 		})
+	}
+
+	// End-to-end 5 wrong proofs lock an inline Model A secret and Metadata must return ErrConsumed (410).
+	lockedModelA, err := store.Create(ctx, CreateInput{
+		Kind:            KindText,
+		Ciphertext:      testBody,
+		SizeBytes:       testBodyLen,
+		TTLSeconds:      600,
+		MaxViews:        1,
+		AccessProofHash: "correct-proof-hash",
+		AccessKDF:       testAccessKDF,
+		WrappedIdentity: testWrappedIdentity,
+	})
+	if err != nil {
+		t.Fatalf("create model A secret: %v", err)
+	}
+	for i := 0; i < maxFailedAccessAttempts; i++ {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("begin failed-attempt tx %d: %v", i, err)
+		}
+		_, err = store.OpenTx(ctx, tx, lockedModelA.ID, "wrong-proof-hash")
+		if !errors.Is(err, ErrInvalidAccess) {
+			_ = tx.Rollback()
+			t.Fatalf("attempt %d: err = %v, want ErrInvalidAccess", i+1, err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit failed-attempt tx %d: %v", i, err)
+		}
+	}
+	if _, err := store.Metadata(ctx, lockedModelA.ID); !errors.Is(err, ErrConsumed) {
+		t.Errorf("Metadata after 5 failed attempts = %v, want ErrConsumed", err)
 	}
 
 	// Opened secrets delete the row completely, so both Metadata and OpenTx return ErrNotFound.
