@@ -122,6 +122,25 @@ func TestPipeJoinIPv6Prefix48AndGlobalRateLimits(t *testing.T) {
 	if overRec.Code != http.StatusTooManyRequests {
 		t.Fatalf("IPv6 /48 beyond aggregate cap = %d, want 429", overRec.Code)
 	}
+
+	// Distinct IPv4 networks must still hit the 300/min global /join budget.
+	globalRouter := NewRouter(nil, nil, Options{OpenRatePerMinute: 10})
+	for i := 0; i < pipeJoinGlobalRatePerMinute; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/pipe/join", nil)
+		req.RemoteAddr = "198.51." + strconv.Itoa(i/200+1) + "." + strconv.Itoa(i%200+1) + ":12345"
+		rec := httptest.NewRecorder()
+		globalRouter.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("global /join request %d unexpectedly rate limited", i+1)
+		}
+	}
+	overGlobal := httptest.NewRequest(http.MethodPost, "/api/pipe/join", nil)
+	overGlobal.RemoteAddr = "203.0.113.99:12345"
+	overGlobalRec := httptest.NewRecorder()
+	globalRouter.ServeHTTP(overGlobalRec, overGlobal)
+	if overGlobalRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("global /join beyond budget = %d, want 429", overGlobalRec.Code)
+	}
 }
 
 func TestPipeSendRejectsInvalidKindAndOversizedContentLength(t *testing.T) {

@@ -30,7 +30,7 @@ const (
 	pipeStatusRatePerMinute      = 120
 	pipeJoinIPv6PrefixMultiplier = 5
 	pipeJoinGlobalRatePerMinute  = 300
-	pipeInitBodyMax         = 1024
+	pipeInitBodyMax              = 1024
 	// A hybrid ML-KEM-768 + X25519 recipient (web/src/lib/crypto/age.ts) is 1,959 characters.
 	pipeRecipientMaxChars = 4096
 	pipeJoinBodyMax       = pipeRecipientMaxChars + 1024

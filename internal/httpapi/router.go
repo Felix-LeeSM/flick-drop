@@ -26,23 +26,23 @@ import (
 var defaultTracer = otel.Tracer("github.com/Felix-LeeSM/flick-drop/internal/httpapi")
 
 type Server struct {
-	db                       *sql.DB
-	secrets                  *secrets.Store
-	requests                 *requests.Store
-	outbox                   *events.OutboxStore
-	newJobID                 func() (string, error)
-	payloadInlineMaxBytes    int64
-	advertisedInlineMaxBytes int64
-	maxFileBytes             int64
-	allowedOrigin            string
-	internalToken            string
-	metricsToken             string
-	openLimiter              *rateLimiter
-	secretCreateLimiter      *rateLimiter
-	secretFinalizeLimiter    *rateLimiter
-	requestCreateLimiter     *rateLimiter
-	managementLimiter        *rateLimiter
-	requestLimiter           *rateLimiter
+	db                        *sql.DB
+	secrets                   *secrets.Store
+	requests                  *requests.Store
+	outbox                    *events.OutboxStore
+	newJobID                  func() (string, error)
+	payloadInlineMaxBytes     int64
+	advertisedInlineMaxBytes  int64
+	maxFileBytes              int64
+	allowedOrigin             string
+	internalToken             string
+	metricsToken              string
+	openLimiter               *rateLimiter
+	secretCreateLimiter       *rateLimiter
+	secretFinalizeLimiter     *rateLimiter
+	requestCreateLimiter      *rateLimiter
+	managementLimiter         *rateLimiter
+	requestLimiter            *rateLimiter
 	pipeCoordinator           *piperelay.Coordinator
 	pipeInitLimiter           *rateLimiter
 	pipeJoinLimiter           *rateLimiter
@@ -50,7 +50,7 @@ type Server struct {
 	pipeJoinGlobalLimiter     *rateLimiter
 	pipeStatusLimiter         *rateLimiter
 	pipeActionLimiter         *rateLimiter
-	tracer                   trace.Tracer
+	tracer                    trace.Tracer
 	// A func keeps the nats package out of httpapi's imports.
 	natsConnected func() bool
 }
@@ -133,7 +133,7 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 		requestCreateLimiter:     limiter("request_create", opts.CreateRatePerMinute, perNetwork),
 		managementLimiter:        limiter("management", opts.OpenRatePerMinute, perResourceID),
 		// One bucket across request IDs: rotating IDs must not bypass the limit or allocate buckets.
-		requestLimiter:    limiter("request", opts.OpenRatePerMinute, perNetwork),
+		requestLimiter:            limiter("request", opts.OpenRatePerMinute, perNetwork),
 		pipeCoordinator:           opts.PipeCoordinator,
 		pipeInitLimiter:           limiter("pipe_init", opts.CreateRatePerMinute, perNetwork),
 		pipeJoinLimiter:           limiter("pipe_join", opts.OpenRatePerMinute, perNetwork),
@@ -141,7 +141,7 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 		pipeJoinGlobalLimiter:     limiter("pipe_join_global", pipeJoinGlobalRatePerMinute, perNetwork),
 		pipeStatusLimiter:         limiter("pipe_status", pipeStatusRatePerMinute, perNetwork),
 		pipeActionLimiter:         limiter("pipe_action", pipeStatusRatePerMinute, perNetwork),
-		tracer:            tracer,
+		tracer:                    tracer,
 	}
 	if opts.NewJobID != nil {
 		server.newJobID = opts.NewJobID

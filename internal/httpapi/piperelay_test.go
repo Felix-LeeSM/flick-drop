@@ -934,3 +934,56 @@ func TestPipeRelay_ValkeyDownAnswers503(t *testing.T) {
 		t.Fatalf("readyz with valkey down = %d", rec.Code)
 	}
 }
+
+func TestPipeRelay_SendRejectsChunkedBodyOverMaxFileBytes(t *testing.T) {
+	cluster := newPipeCluster(t)
+	coord, err := piperelay.NewCoordinator(piperelay.CoordinatorOptions{
+		Valkey:          cluster.valkey,
+		Namespace:       cluster.namespace,
+		KeySalt:         cluster.salt,
+		InternalToken:   cluster.token,
+		AdvertiseIP:     netip.MustParseAddr("192.0.2.99"),
+		InternalPort:    pipeTestInternalPort,
+		StreamTransport: cluster.transport(),
+		TTL:             5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewCoordinator: %v", err)
+	}
+	t.Cleanup(func() { _ = coord.Close() })
+	listener := httptest.NewServer(coord.InternalHandler())
+	t.Cleanup(listener.Close)
+	cluster.mu.Lock()
+	cluster.routes[netip.AddrPortFrom(netip.MustParseAddr("192.0.2.99"), pipeTestInternalPort).String()] = listener.Listener.Addr().String()
+	cluster.mu.Unlock()
+
+	fixture := pipeFixture{
+		t:     t,
+		coord: coord,
+		router: NewRouter(nil, nil, Options{
+			MaxFileBytes:    1024,
+			PipeCoordinator: coord,
+		}),
+	}
+	init := fixture.init()
+	join := fixture.mustJoin(init.Code, uaSafariIPhone)
+	if rec := fixture.senderCall("/api/pipe/select", init, join.ConnectionID); rec.Code != http.StatusOK {
+		t.Fatalf("select: %d %s", rec.Code, rec.Body.String())
+	}
+	received := fixture.receive(init.Code, join.ConnectionID)
+	fixture.waitFor(init, func(w pipeWaitResponse) bool { return w.Status == "ready" })
+
+	// Unknown Content-Length (-1) forces streaming through http.MaxBytesReader.
+	oversized := bytes.Repeat([]byte("A"), 2*1024*1024)
+	req := httptest.NewRequest(http.MethodPost, "/api/pipe/send", io.NopCloser(bytes.NewReader(oversized)))
+	req.ContentLength = -1
+	req.Header.Set(pipeCodeHeader, init.Code)
+	req.Header.Set(pipeSenderHeader, init.SenderToken)
+	req.Header.Set("Flick-Kind", "file")
+	sent := httptest.NewRecorder()
+	fixture.router.ServeHTTP(sent, req)
+	if sent.Code != http.StatusRequestEntityTooLarge || pipeErrorCode(t, sent) != "payload_too_large" {
+		t.Fatalf("chunked oversized send = %d %s, want 413 payload_too_large", sent.Code, sent.Body.String())
+	}
+	_ = awaitRecorder(t, received)
+}

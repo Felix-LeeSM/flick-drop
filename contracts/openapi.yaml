@@ -937,7 +937,8 @@ paths:
         "409":
           description: >-
             `already_connected`: another receiver already holds the transfer.
-            `room_full`: 10 receivers are already waiting.
+            `room_full`: 10 receivers are already waiting, or the room reached
+            its 30 lifetime-join cap.
             `network_full`: 3 receivers from this client network (IPv4
             address or IPv6 /64) are already waiting.
           content:

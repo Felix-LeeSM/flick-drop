@@ -273,11 +273,12 @@ implemented.
 - A holder of the valid 6-digit code can hold up to `MaxPendingPerNetwork`
   slots per network for the 3-minute window by polling `/status` or re-joining
   every ~10 s (spending only `/join` rate-limit tokens). Filling all 10 slots
-  requires at least 4 networks (or an IPv6 `/56` or `/48` prefix, which grants
-  256 or 65,536 `/64` buckets). The sender can decline unwanted rows, but a
-  code holder with many networks can still crowd the room until the sender asks
-  for a new code; a global or per-session join cap is not currently
-  implemented.
+  requires at least 4 networks (or an IPv6 `/48`, bounded by the `/48`
+  aggregate cap at 5× `FLICK_OPEN_RATE_PER_MIN` and the 300/min global `/join`
+  budget). The sender can decline unwanted rows, and `MaxTotalJoinsPerRoom`
+  (30) caps lifetime joins per room so repeated churn cannot grow room metadata
+  indefinitely; under a distributed flood, the global `/join` budget can
+  briefly rate-limit legitimate joiners for up to 60 seconds.
 - A replica killed without `SIGTERM` leaves its open `Status` polls counted for
   up to 20 seconds (`10 s + 10 s`), potentially causing `ErrPollInProgress` for
   that connection until expiry.
