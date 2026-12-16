@@ -34,6 +34,8 @@ type streamSlot struct {
 	// Closes when Receive stops waiting or its caller finished reading.
 	done     chan struct{}
 	doneOnce sync.Once
+	// Written inside finish before closing done, so readers after <-done see it without a race.
+	copyErr error
 }
 
 type streamHandoff struct {
@@ -41,8 +43,11 @@ type streamHandoff struct {
 	meta   SessionMetadata
 }
 
-func (s *streamSlot) finish() {
-	s.doneOnce.Do(func() { close(s.done) })
+func (s *streamSlot) finish(err error) {
+	s.doneOnce.Do(func() {
+		s.copyErr = err
+		close(s.done)
+	})
 }
 
 func (c *Coordinator) openSlot(id roomID) (*streamSlot, bool) {
@@ -56,13 +61,13 @@ func (c *Coordinator) openSlot(id roomID) (*streamSlot, bool) {
 	return slot, true
 }
 
-func (c *Coordinator) closeSlot(id roomID, slot *streamSlot) {
+func (c *Coordinator) closeSlot(id roomID, slot *streamSlot, err error) {
 	c.slotsMu.Lock()
 	if c.slots[id] == slot {
 		delete(c.slots, id)
 	}
 	c.slotsMu.Unlock()
-	slot.finish()
+	slot.finish(err)
 }
 
 func (c *Coordinator) slot(id roomID) *streamSlot {
@@ -72,8 +77,8 @@ func (c *Coordinator) slot(id roomID) *streamSlot {
 }
 
 // The chosen receiver leaving before the stream arrives ends the session: nobody else can take over.
-// The caller must call the returned cleanup once it stopped reading.
-func (c *Coordinator) Receive(ctx context.Context, rawCode, connID string) (*io.PipeReader, SessionMetadata, func(), error) {
+// The caller must call the returned cleanup once it stopped reading, passing any copy/write error.
+func (c *Coordinator) Receive(ctx context.Context, rawCode, connID string) (*io.PipeReader, SessionMetadata, func(error), error) {
 	id, err := c.roomIDFor(rawCode)
 	if err != nil {
 		return nil, SessionMetadata{}, nil, err
@@ -104,16 +109,16 @@ func (c *Coordinator) Receive(ctx context.Context, rawCode, connID string) (*io.
 		return true, nil
 	})
 	if err != nil {
-		c.closeSlot(id, slot)
+		c.closeSlot(id, slot, err)
 		return nil, SessionMetadata{}, nil, err
 	}
 
-	cleanup := func() {
-		c.closeSlot(id, slot)
+	cleanup := func(copyErr error) {
+		c.closeSlot(id, slot, copyErr)
 		c.endRoom(ctx, id, causeClosed)
 	}
-	leave := func(cause error) (*io.PipeReader, SessionMetadata, func(), error) {
-		cleanup()
+	leave := func(cause error) (*io.PipeReader, SessionMetadata, func(error), error) {
+		cleanup(cause)
 		return nil, SessionMetadata{}, nil, cause
 	}
 
@@ -142,7 +147,7 @@ func (c *Coordinator) Receive(ctx context.Context, rawCode, connID string) (*io.
 			return leave(err)
 		}
 		if current.ended() {
-			c.closeSlot(id, slot)
+			c.closeSlot(id, slot, current.cause())
 			return nil, SessionMetadata{}, nil, current.cause()
 		}
 	}
@@ -404,7 +409,7 @@ func (c *Coordinator) acceptStream(ctx context.Context, id roomID, secret string
 	_ = writer.Close() // signals clean EOF to the receiver
 	select {
 	case <-slot.done:
-		return nil
+		return slot.copyErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}

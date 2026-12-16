@@ -288,7 +288,7 @@ func TestStream_ReceiverLeavingMidStreamFailsTheSender(t *testing.T) {
 		_, _ = io.ReadFull(pr, buf)
 		close(gotFirst)
 		_ = pr.Close()
-		cleanup()
+		cleanup(nil)
 	}()
 	waitUntil(t, senderPod, init, func(s WaitSnapshot) bool { return s.ReceiverReady })
 
@@ -446,5 +446,45 @@ func TestStream_ReceiverSurvivesOneFailedReadWhileWaiting(t *testing.T) {
 	}
 	if got := recv(t, received); got.err != nil || !bytes.Equal(got.body, payload) {
 		t.Fatalf("receiver got %q, err %v", got.body, got.err)
+	}
+}
+
+func TestStream_ReceiverWriteErrorPropagatesToSender(t *testing.T) {
+	network := newPodNetwork(t)
+	senderPod := network.startPod(CoordinatorOptions{})
+	receiverPod := network.startPod(CoordinatorOptions{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	init, err := senderPod.Init(ctx)
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	join, err := receiverPod.Join(ctx, init.Code, client(1))
+	if err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+	if err := senderPod.Select(ctx, init.Code, init.SenderToken, join.ConnectionID); err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+
+	writeErr := errors.New("simulated socket write failure")
+	recvDone := make(chan struct{})
+	go func() {
+		defer close(recvDone)
+		pr, _, cleanup, err := receiverPod.Receive(ctx, init.Code, join.ConnectionID)
+		if err != nil {
+			return
+		}
+		_, _ = io.ReadAll(pr)
+		_ = pr.Close()
+		cleanup(writeErr)
+	}()
+	waitUntil(t, senderPod, init, func(s WaitSnapshot) bool { return s.ReceiverReady })
+
+	_, err = senderPod.Send(ctx, init.Code, init.SenderToken, SessionMetadata{Kind: "text"}, strings.NewReader("small payload"))
+	<-recvDone
+	if !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("Send after receiver write error = %v, want io.ErrClosedPipe", err)
 	}
 }

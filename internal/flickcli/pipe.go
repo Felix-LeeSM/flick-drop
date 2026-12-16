@@ -94,9 +94,16 @@ func liveLinkShown(raw string) string {
 var liveFragment = regexp.MustCompile(`^code=[0-9 -]{0,16}$`)
 
 func (c *Client) pipeRequest(ctx context.Context, method, path string, headers map[string]string, body io.Reader) (*http.Response, error) {
+	return c.pipeRequestWithLength(ctx, method, path, headers, body, -1)
+}
+
+func (c *Client) pipeRequestWithLength(ctx context.Context, method, path string, headers map[string]string, body io.Reader, contentLength int64) (*http.Response, error) {
 	req, err := c.newRequest(ctx, method, c.baseURL+path, body)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
+	}
+	if contentLength >= 0 {
+		req.ContentLength = contentLength
 	}
 	for name, value := range headers {
 		req.Header.Set(name, value)
@@ -310,7 +317,7 @@ func (c *Client) PipeSend(ctx context.Context, code, senderToken, kind, encrypte
 		"Flick-Kind":               kind,
 		"Flick-Encrypted-Filename": encryptedFilename,
 	}
-	resp, err := c.pipeRequest(ctx, http.MethodPost, "/api/pipe/send", headers, body)
+	resp, err := c.pipeRequestWithLength(ctx, http.MethodPost, "/api/pipe/send", headers, body, size)
 	if err != nil {
 		return 0, err
 	}
@@ -582,6 +589,9 @@ func LiveJoin(ctx context.Context, client *Client, opts LiveJoinOptions) (OpenRe
 				client.leavePipeSession(opts.Code, joined.ConnectionID)
 				return OpenResult{}, ctx.Err()
 			}
+			if !isTerminalPipeStatusError(err) {
+				client.leavePipeSession(opts.Code, joined.ConnectionID)
+			}
 			return OpenResult{}, err
 		}
 		if status == "selected" {
@@ -628,4 +638,17 @@ func (c *Client) leavePipeSession(code, connectionID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = c.PipeLeave(ctx, code, connectionID)
+}
+
+func isTerminalPipeStatusError(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.Code {
+	case "not_found", "declined", "not_selected", "cancelled", "expired", "closed":
+		return true
+	default:
+		return false
+	}
 }

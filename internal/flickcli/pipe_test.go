@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1634,5 +1635,63 @@ func TestLiveJoinUnderReveal(t *testing.T) {
 				t.Error("the waiting row was left in the room")
 			}
 		})
+	}
+}
+
+func TestPipeSendSetsContentLengthFromSize(t *testing.T) {
+	withTimeout(t, time.Minute)
+	var gotLength int64 = -2
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotLength = r.ContentLength
+		_, _ = io.Copy(io.Discard, r.Body)
+		fmt.Fprint(w, `{"status":"completed","bytes_transferred":5}`)
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, nil)
+	// io.NopCloser hides *strings.Reader from net/http so only explicit req.ContentLength sets the header.
+	body := io.NopCloser(strings.NewReader("hello"))
+	n, err := client.PipeSend(context.Background(), "123456", "tok", "file", "", body, 5)
+	if err != nil || n != 5 {
+		t.Fatalf("PipeSend = (%d, %v), want (5, nil)", n, err)
+	}
+	if gotLength != 5 {
+		t.Fatalf("Content-Length = %d, want 5", gotLength)
+	}
+}
+
+func TestLiveJoinLeavesOnTransientStatusError(t *testing.T) {
+	withTimeout(t, time.Minute)
+	var leaveCalled atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/config":
+			fmt.Fprint(w, `{"payload_inline_max_bytes":1048576,"max_file_bytes":268435456}`)
+		case "/api/pipe/join":
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"connection_id":"conn-1","verify_code":"123","device":"Flick CLI","expires_in":180}`)
+		case "/api/pipe/status":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprint(w, `{"error":{"code":"service_unavailable","message":"down"}}`)
+		case "/api/pipe/leave":
+			leaveCalled.Store(true)
+			fmt.Fprint(w, `{"status":"ok"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, nil)
+	_, err := LiveJoin(context.Background(), client, LiveJoinOptions{
+		Code:      "123456",
+		OutputDir: t.TempDir(),
+		Connected: func(string, int) error { return nil },
+	})
+	if err == nil {
+		t.Fatal("LiveJoin succeeded on 503 status")
+	}
+	if !leaveCalled.Load() {
+		t.Fatal("LiveJoin did not send /api/pipe/leave after transient PipeStatus error")
 	}
 }

@@ -83,8 +83,10 @@ func startReceive(ctx context.Context, coord *Coordinator, code, connID string) 
 			out <- receiveResult{err: err}
 			return
 		}
-		defer cleanup()
+		var readErr error
+		defer func() { cleanup(readErr) }()
 		body, err := io.ReadAll(pr)
+		readErr = err
 		out <- receiveResult{body: body, meta: meta, err: err}
 	}()
 	return out
@@ -1191,5 +1193,101 @@ func TestCoordinator_TotalJoinsPerRoomAreCapped(t *testing.T) {
 	}
 	if _, err := coord.Join(ctx, init.Code, client(200)); !errors.Is(err, ErrRoomFull) {
 		t.Fatalf("Join beyond MaxTotalJoinsPerRoom = %v, want ErrRoomFull", err)
+	}
+}
+
+func TestCompareAndSet_AbortsWhenAbsentLeaseExists(t *testing.T) {
+	coord := newTestCoordinator(t, CoordinatorOptions{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	init, err := coord.Init(ctx)
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	joined, err := coord.Join(ctx, init.Code, client(1))
+	if err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+	id, err := coord.roomIDFor(init.Code)
+	if err != nil {
+		t.Fatalf("roomIDFor: %v", err)
+	}
+	r, rev, err := coord.load(ctx, id)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	leaseKey := coord.leaseKey(id, joined.ConnectionID)
+	r.Connections = nil
+	r.Version++
+
+	// Lease still exists -> CAS must abort without mutating the room.
+	ok, err := coord.compareAndSet(ctx, id, rev, r, time.Now(), leaseKey)
+	if err != nil {
+		t.Fatalf("compareAndSet with existing lease: %v", err)
+	}
+	if ok {
+		t.Fatal("compareAndSet succeeded while absent lease key still existed")
+	}
+
+	// Once the lease is deleted, CAS commits.
+	if err := coord.valkey.Del(ctx, leaseKey).Err(); err != nil {
+		t.Fatalf("Del lease: %v", err)
+	}
+	ok, err = coord.compareAndSet(ctx, id, rev, r, time.Now(), leaseKey)
+	if err != nil {
+		t.Fatalf("compareAndSet after lease deleted: %v", err)
+	}
+	if !ok {
+		t.Fatal("compareAndSet failed after absent lease key was removed")
+	}
+}
+
+func TestCoordinator_StatusTerminalExitDoesNotExtendLease(t *testing.T) {
+	coord := newTestCoordinator(t, CoordinatorOptions{PresenceTimeout: 5 * time.Second})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	init, err := coord.Init(ctx)
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	joined, err := coord.Join(ctx, init.Code, client(1))
+	if err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+	id, err := coord.roomIDFor(init.Code)
+	if err != nil {
+		t.Fatalf("roomIDFor: %v", err)
+	}
+
+	statusDone := make(chan error, 1)
+	go func() {
+		_, err := coord.Status(ctx, init.Code, joined.ConnectionID, 3*time.Second)
+		statusDone <- err
+	}()
+
+	pollsKey := coord.pollsKey(id, joined.ConnectionID)
+	deadline := time.Now().Add(2 * time.Second)
+	for coord.valkey.ZCard(ctx, pollsKey).Val() < 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("Status poll never registered")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	leaseKey := coord.leaseKey(id, joined.ConnectionID)
+	if err := coord.valkey.Del(ctx, leaseKey).Err(); err != nil {
+		t.Fatalf("Del lease: %v", err)
+	}
+	if err := coord.Cancel(ctx, init.Code, init.SenderToken); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	if err := <-statusDone; !errors.Is(err, ErrCancelled) {
+		t.Fatalf("Status after Cancel = %v, want ErrCancelled", err)
+	}
+	if exists := coord.valkey.Exists(ctx, leaseKey).Val(); exists != 0 {
+		t.Fatalf("lease key recreated on terminal Status exit (EXISTS=%d)", exists)
+	}
+	if count := coord.valkey.ZCard(ctx, pollsKey).Val(); count != 0 {
+		t.Fatalf("polls ZSET still has %d member(s) after terminal Status exit", count)
 	}
 }

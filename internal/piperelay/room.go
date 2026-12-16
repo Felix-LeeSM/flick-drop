@@ -192,10 +192,14 @@ redis.call('ZADD', KEYS[2], ARGV[6], ARGV[1])
 return 1
 `)
 
-// Writes only if rev is unchanged and publishes in the same atomic step. Score "-" removes from the live set; "" keeps it.
-// KEYS: room, rooms, event channel. ARGV: expected rev, state, key TTL ms, roomID, rooms score.
+// Writes only if rev is unchanged and any extra KEYS[4..] are absent, publishing in the same atomic step.
+// Score "-" removes from the live set; "" keeps it.
+// KEYS: room, rooms, event channel [, absent lease keys...]. ARGV: expected rev, state, key TTL ms, roomID, rooms score.
 var casRoomScript = redis.NewScript(`
 if redis.call('HGET', KEYS[1], 'rev') ~= ARGV[1] then return 0 end
+for i = 4, #KEYS do
+  if redis.call('EXISTS', KEYS[i]) == 1 then return 0 end
+end
 local rev = tonumber(ARGV[1]) + 1
 redis.call('HSET', KEYS[1], 'rev', rev, 'state', ARGV[2])
 redis.call('PEXPIRE', KEYS[1], ARGV[3])
@@ -329,7 +333,7 @@ func (c *Coordinator) chosenAbandoned(r *room, now time.Time) bool {
 	return sel != nil && !sel.Attached && now.After(r.SelectedAt.Add(c.presenceTimeout))
 }
 
-func (c *Coordinator) compareAndSet(ctx context.Context, id roomID, rev string, r room, now time.Time) (bool, error) {
+func (c *Coordinator) compareAndSet(ctx context.Context, id roomID, rev string, r room, now time.Time, absentKeys ...string) (bool, error) {
 	data, err := json.Marshal(r)
 	if err != nil {
 		return false, fmt.Errorf("piperelay: encode room state: %w", err)
@@ -347,8 +351,13 @@ func (c *Coordinator) compareAndSet(ctx context.Context, id roomID, rev string, 
 		ttl = r.ExpiresAt.Sub(now) + endedRetention
 	}
 	ttl = max(ttl, time.Second)
+	keys := make([]string, 3+len(absentKeys))
+	keys[0] = c.roomKey(id)
+	keys[1] = c.roomsKey()
+	keys[2] = c.eventChannel(id)
+	copy(keys[3:], absentKeys)
 	n, err := casRoomScript.Run(ctx, c.valkey,
-		[]string{c.roomKey(id), c.roomsKey(), c.eventChannel(id)},
+		keys,
 		rev, data, ttl.Milliseconds(), string(id), score,
 	).Int()
 	if err != nil {
@@ -371,46 +380,74 @@ func (c *Coordinator) endRoom(ctx context.Context, id roomID, cause string) {
 }
 
 // Dropping is not a decision: nothing is blocked and nothing ends.
+// Lease absence is re-verified inside casRoomScript so a concurrent Status acquiring a lease cannot be evicted.
 func (c *Coordinator) pruneIdle(ctx context.Context, id roomID, r room) (room, error) {
-	if r.ended() || r.Selected != "" {
+	if r.ended() || r.Selected != "" || len(r.pending()) == 0 {
 		return r, nil
 	}
-	pending := r.pending()
-	if len(pending) == 0 {
-		return r, nil
-	}
-	pipe := c.valkey.Pipeline()
-	checks := make([]*redis.IntCmd, len(pending))
-	for i, conn := range pending {
-		checks[i] = pipe.Exists(ctx, c.leaseKey(id, conn.ID))
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		return room{}, unavailable(err)
-	}
-	idle := map[string]bool{}
-	for i, conn := range pending {
-		if checks[i].Val() == 0 && !conn.Attached {
-			idle[conn.ID] = true
+	for range maxCASAttempts {
+		current, rev, err := c.load(ctx, id)
+		if err != nil {
+			return room{}, err
 		}
-	}
-	if len(idle) == 0 {
-		return r, nil
-	}
-	return c.update(ctx, id, func(r *room, _ time.Time) (bool, error) {
-		kept := r.Connections[:0:0]
-		for _, conn := range r.Connections {
+		now := time.Now()
+		if c.settle(&current, now) {
+			ok, err := c.compareAndSet(ctx, id, rev, current, now)
+			if err != nil {
+				return room{}, err
+			}
+			if ok {
+				return current, nil
+			}
+			continue
+		}
+		if current.ended() || current.Selected != "" {
+			return current, nil
+		}
+		pending := current.pending()
+		if len(pending) == 0 {
+			return current, nil
+		}
+		pipe := c.valkey.Pipeline()
+		checks := make([]*redis.IntCmd, len(pending))
+		for i, conn := range pending {
+			checks[i] = pipe.Exists(ctx, c.leaseKey(id, conn.ID))
+		}
+		if _, err := pipe.Exec(ctx); err != nil {
+			return room{}, unavailable(err)
+		}
+		idle := map[string]bool{}
+		var absentKeys []string
+		for i, conn := range pending {
+			if checks[i].Val() == 0 && !conn.Attached {
+				idle[conn.ID] = true
+				absentKeys = append(absentKeys, c.leaseKey(id, conn.ID))
+			}
+		}
+		if len(idle) == 0 {
+			return current, nil
+		}
+		kept := current.Connections[:0:0]
+		for _, conn := range current.Connections {
 			if idle[conn.ID] && conn.Result == "" && !conn.Attached {
 				continue
 			}
 			kept = append(kept, conn)
 		}
-		if len(kept) == len(r.Connections) {
-			return false, nil
+		if len(kept) == len(current.Connections) {
+			return current, nil
 		}
-		r.Connections = kept
-		r.Version++
-		return true, nil
-	})
+		current.Connections = kept
+		current.Version++
+		ok, err := c.compareAndSet(ctx, id, rev, current, now, absentKeys...)
+		if err != nil {
+			return room{}, err
+		}
+		if ok {
+			return current, nil
+		}
+	}
+	return room{}, fmt.Errorf("%w: pruneIdle kept losing the compare-and-set race", ErrUnavailable)
 }
 
 // A waiter registers before it reads the room, so a change between read and wait still wakes it.

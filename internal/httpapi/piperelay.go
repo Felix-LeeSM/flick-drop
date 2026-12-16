@@ -400,7 +400,8 @@ func (s Server) receivePipe(w http.ResponseWriter, r *http.Request) {
 		writePipeError(w, r, err)
 		return
 	}
-	defer cleanup()
+	var copyErr error
+	defer func() { cleanup(copyErr) }()
 	defer pr.Close()
 
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -416,7 +417,15 @@ func (s Server) receivePipe(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	_, _ = io.Copy(w, pr)
+	_, copyErr = io.Copy(w, pr)
+	if copyErr == nil {
+		if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			copyErr = err
+		}
+	}
+	if copyErr == nil {
+		copyErr = r.Context().Err()
+	}
 }
 
 func (s Server) sendPipe(w http.ResponseWriter, r *http.Request) {
