@@ -376,6 +376,36 @@ through the port-forward above.
 Production deployments require HTTPS at ingress. Plain public HTTP is not an
 acceptable production transport.
 
+### HSTS At Production Ingress Or Edge
+
+`web/nginx.conf` and `deploy/base/` intentionally omit
+`Strict-Transport-Security` so local plain-HTTP `flick.localhost` deployments
+keep working (`docs/architecture/security-model.md`). Every production overlay
+must emit HSTS either at the TLS-terminating ingress or at the edge/CDN (for
+example Cloudflare SSL/TLS → Edge Certificates → HTTP Strict Transport Security):
+
+```yaml
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: flick-hsts
+  namespace: flick
+spec:
+  headers:
+    stsSeconds: 31536000
+    forceSTSHeader: true
+    # Set stsIncludeSubdomains: true only when every subdomain under the zone is HTTPS-only.
+```
+
+Attach `flick-flick-hsts@kubernetescrd` to the production Ingress annotation
+`traefik.ingress.kubernetes.io/router.middlewares` alongside
+`flick-flick-retry@kubernetescrd`, or enable HSTS at Cloudflare, then verify the
+response header on the public origin:
+
+```sh
+curl -fsSI https://<domain>/ | grep -i '^strict-transport-security:'
+```
+
 ## Operational Checks
 
 Readiness and restarts:
