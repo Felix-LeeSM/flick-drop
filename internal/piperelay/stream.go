@@ -150,14 +150,15 @@ func (c *Coordinator) Receive(ctx context.Context, rawCode, connID string) (*io.
 
 func receiveAnswer(r *room, connID string) error {
 	conn := r.conn(connID)
-	if conn != nil && conn.loserResult() != nil {
-		return conn.loserResult()
+	if conn == nil {
+		return ErrNotFound
+	}
+	if result := conn.loserResult(); result != nil {
+		return result
 	}
 	switch {
 	case r.ended():
 		return r.cause()
-	case conn == nil:
-		return ErrNotFound
 	case conn.Attached:
 		return ErrAlreadyConnected
 	case r.Selected != connID:

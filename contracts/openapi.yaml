@@ -132,6 +132,11 @@ paths:
       responses:
         "200":
           description: Metadata found.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
           content:
             application/json:
               schema:

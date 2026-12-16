@@ -175,6 +175,11 @@ func (c *Coordinator) pollsKey(id roomID, connID string) string {
 	return c.namespace + "polls:" + string(id) + ":" + sha256Hex(connID)[:32]
 }
 
+// Members scored by when a sender Wait poll stops counting, capping concurrent Wait goroutines per room.
+func (c *Coordinator) waitPollsKey(id roomID) string {
+	return c.namespace + "wpolls:" + string(id)
+}
+
 // Returns -1 at the room cap, 0 when the code is taken (tombstones included).
 // KEYS: room, rooms. ARGV: roomID, now ms, max rooms, state, key TTL ms, rooms score (expiry ms).
 var createRoomScript = redis.NewScript(`
@@ -227,6 +232,20 @@ var releaseLeaseScript = redis.NewScript(`
 redis.call('ZREM', KEYS[2], ARGV[2])
 if redis.call('PTTL', KEYS[1]) < tonumber(ARGV[1]) then
   redis.call('SET', KEYS[1], 1, 'PX', ARGV[1])
+end
+return 1
+`)
+
+// Returns 0 when ARGV[1] sender Wait polls still count. Uses Valkey's clock so skewed replicas agree.
+// KEYS: wait polls. ARGV: max polls, poll member, poll lifetime ms.
+var acquireWaitPollScript = redis.NewScript(`
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then return 0 end
+redis.call('ZADD', KEYS[1], now + tonumber(ARGV[3]), ARGV[2])
+if redis.call('PTTL', KEYS[1]) < tonumber(ARGV[3]) then
+  redis.call('PEXPIRE', KEYS[1], ARGV[3])
 end
 return 1
 `)

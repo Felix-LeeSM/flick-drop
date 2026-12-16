@@ -1100,3 +1100,70 @@ func TestCoordinator_CancelEndsWaitingReceivers(t *testing.T) {
 		t.Fatal("cancel did not remove the session")
 	}
 }
+
+func TestAnswerFunctions_UnknownConnOnEndedRoomReturnsNotFound(t *testing.T) {
+	ended := &room{
+		EndCause: causeCancelled,
+		Connections: []roomConn{
+			{ID: "known-conn"},
+		},
+	}
+
+	if err := receiveAnswer(ended, "bogus-conn"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("receiveAnswer(unknown) = %v, want ErrNotFound", err)
+	}
+	if err := receiveAnswer(ended, "known-conn"); !errors.Is(err, ErrCancelled) {
+		t.Fatalf("receiveAnswer(known) = %v, want ErrCancelled", err)
+	}
+
+	done, selected, err := statusAnswer(ended, "bogus-conn")
+	if !done || selected || !errors.Is(err, ErrNotFound) {
+		t.Fatalf("statusAnswer(unknown) = (%v, %v, %v), want (true, false, ErrNotFound)", done, selected, err)
+	}
+	done, selected, err = statusAnswer(ended, "known-conn")
+	if !done || selected || !errors.Is(err, ErrCancelled) {
+		t.Fatalf("statusAnswer(known) = (%v, %v, %v), want (true, false, ErrCancelled)", done, selected, err)
+	}
+}
+
+func TestCoordinator_WaitConcurrentPollCap(t *testing.T) {
+	coord := newTestCoordinator(t, CoordinatorOptions{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	init, err := coord.Init(ctx)
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	first, err := coord.Wait(ctx, init.Code, init.SenderToken, 0, time.Second)
+	if err != nil {
+		t.Fatalf("initial Wait: %v", err)
+	}
+
+	holdCtx, releaseHold := context.WithCancel(ctx)
+	defer releaseHold()
+	held := make(chan error, MaxWaitPollsPerRoom)
+	for i := 0; i < MaxWaitPollsPerRoom; i++ {
+		go func() {
+			_, err := coord.Wait(holdCtx, init.Code, init.SenderToken, first.Version, 5*time.Second)
+			held <- err
+		}()
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		_, err := coord.Wait(ctx, init.Code, init.SenderToken, first.Version, 100*time.Millisecond)
+		if errors.Is(err, ErrPollInProgress) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Wait beyond MaxWaitPollsPerRoom = %v, want ErrPollInProgress", err)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	releaseHold()
+	for i := 0; i < MaxWaitPollsPerRoom; i++ {
+		<-held
+	}
+}

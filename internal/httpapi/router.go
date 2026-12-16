@@ -39,6 +39,7 @@ type Server struct {
 	metricsToken             string
 	openLimiter              *rateLimiter
 	secretCreateLimiter      *rateLimiter
+	secretFinalizeLimiter    *rateLimiter
 	requestCreateLimiter     *rateLimiter
 	managementLimiter        *rateLimiter
 	requestLimiter           *rateLimiter
@@ -46,6 +47,7 @@ type Server struct {
 	pipeInitLimiter          *rateLimiter
 	pipeJoinLimiter          *rateLimiter
 	pipeStatusLimiter        *rateLimiter
+	pipeActionLimiter        *rateLimiter
 	tracer                   trace.Tracer
 	// A func keeps the nats package out of httpapi's imports.
 	natsConnected func() bool
@@ -121,6 +123,7 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 		metricsToken:             opts.MetricsToken,
 		openLimiter:              limiter("open", opts.OpenRatePerMinute, perResourceID),
 		secretCreateLimiter:      limiter("secret_create", opts.CreateRatePerMinute, perNetwork),
+		secretFinalizeLimiter:    limiter("secret_finalize", opts.OpenRatePerMinute, perNetwork),
 		requestCreateLimiter:     limiter("request_create", opts.CreateRatePerMinute, perNetwork),
 		managementLimiter:        limiter("management", opts.OpenRatePerMinute, perResourceID),
 		// One bucket across request IDs: rotating IDs must not bypass the limit or allocate buckets.
@@ -129,6 +132,7 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 		pipeInitLimiter:   limiter("pipe_init", opts.CreateRatePerMinute, perNetwork),
 		pipeJoinLimiter:   limiter("pipe_join", opts.OpenRatePerMinute, perNetwork),
 		pipeStatusLimiter: limiter("pipe_status", pipeStatusRatePerMinute, perNetwork),
+		pipeActionLimiter: limiter("pipe_action", pipeStatusRatePerMinute, perNetwork),
 		tracer:            tracer,
 	}
 	if opts.NewJobID != nil {
@@ -146,7 +150,7 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 	r.With(server.metricsAuth).Get("/metrics", server.metrics)
 	r.Get("/api/config", server.getConfig)
 	r.With(server.secretCreateLimiter.middleware).Post("/api/secrets", server.createSecret)
-	r.Post("/api/secrets/{id}/finalize", server.finalizeSecret)
+	r.With(server.secretFinalizeLimiter.middleware).Post("/api/secrets/{id}/finalize", server.finalizeSecret)
 	r.Get("/api/secrets/{id}", server.getSecretMetadata)
 	r.With(noStore, server.managementLimiter.middleware).Get("/api/secrets/{id}/management", server.getManagementStatus)
 	r.With(noStore, server.managementLimiter.middleware).Post("/api/secrets/{id}/revoke", server.revokeSecret)
@@ -173,13 +177,16 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 		// /status long-polls hold a goroutine and socket each, hence their own per-network limit.
 		r.With(server.pipeJoinLimiter.middleware).Post("/join", server.joinPipe)
 		r.With(server.pipeStatusLimiter.middleware).Get("/status", server.statusPipe)
-		r.Get("/receive", server.receivePipe)
-		r.Post("/leave", server.leavePipe)
-		r.Get("/wait", server.waitPipe)
-		r.Post("/select", server.selectPipe)
-		r.Post("/decline", server.declinePipe)
-		r.Post("/cancel", server.cancelPipe)
-		r.Post("/send", server.sendPipe)
+		r.Group(func(r chi.Router) {
+			r.Use(server.pipeActionLimiter.middleware)
+			r.Get("/receive", server.receivePipe)
+			r.Post("/leave", server.leavePipe)
+			r.Get("/wait", server.waitPipe)
+			r.Post("/select", server.selectPipe)
+			r.Post("/decline", server.declinePipe)
+			r.Post("/cancel", server.cancelPipe)
+			r.Post("/send", server.sendPipe)
+		})
 	}
 	r.Route("/api/pipe", registerPipeRoutes)
 	r.Route("/api/v1/pipe", registerPipeRoutes)
@@ -195,7 +202,7 @@ func (s Server) cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The only unconditional middleware for /api, which ingress routes past nginx's headers.
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if r.URL.Path == "/api/requests" || strings.HasPrefix(r.URL.Path, "/api/requests/") || strings.HasPrefix(r.URL.Path, "/api/pipe/") || strings.HasPrefix(r.URL.Path, "/api/v1/pipe/") {
+		if r.URL.Path == "/api/secrets" || strings.HasPrefix(r.URL.Path, "/api/secrets/") || r.URL.Path == "/api/requests" || strings.HasPrefix(r.URL.Path, "/api/requests/") || strings.HasPrefix(r.URL.Path, "/api/pipe/") || strings.HasPrefix(r.URL.Path, "/api/v1/pipe/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		origin := strings.TrimRight(r.Header.Get("Origin"), "/")
