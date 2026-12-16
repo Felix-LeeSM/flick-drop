@@ -29,7 +29,11 @@ rate-limit buckets and live-transfer waiting rooms. NetworkPolicies limit
 flick-api pods.
 
 The base is intentionally generic. It uses placeholder images, placeholder
-secret values, and `flick.localhost` as the sample ingress host.
+secret values, and `flick.localhost` as the sample ingress host. It also omits
+`Strict-Transport-Security` (`web/nginx.conf`, `deploy/base/ingress.yaml`) so
+local plain-HTTP `flick.localhost` works; production overlays must add HSTS at
+the TLS-terminating ingress or edge (see
+[OCI Free Tier deployment](oci-free-tier.md#hsts-at-production-ingress-or-edge)).
 
 ## Validate
 
