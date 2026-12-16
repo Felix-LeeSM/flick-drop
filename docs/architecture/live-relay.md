@@ -247,11 +247,18 @@ implemented.
 - **No burn on rejected receivers:** Wrong 6-digit codes never reach a room
   (the code is the lookup key), so a per-session failed-attempt counter could
   only ever count people who held the right code. Late, extra, declined, idle,
-  room-full (`409 room_full`), or network-full receivers therefore never end or
-  burn a session. Online guessing is bounded only by the `/join` rate limit
-  (per client network) and the 3-minute window; `/join` and `/select` return
-  `410 expired` once the window closes, even before cleanup removes the
-  session.
+  room-full (`409 room_full`, including `MaxTotalJoinsPerRoom` = 30 lifetime
+  joins per room), or network-full receivers therefore never end or burn a
+  session. Online guessing is bounded by the `/join` rate limits (per client
+  network `/64`, an aggregate IPv6 `/48` prefix cap at 5× `FLICK_OPEN_RATE_PER_MIN`,
+  and a 300/min global `/join` budget) plus the 3-minute window; `/join` and
+  `/select` return `410 expired` once the window closes, even before cleanup
+  removes the session.
+- **Stream size and header validation:** `POST /api/pipe/send` caps the relayed
+  request body at `secrets.MaxCiphertextBytes(s.maxFileBytes)` via
+  `http.MaxBytesReader` (returning `413 payload_too_large` on overflow) and
+  validates `Flick-Kind` (`text` or `file`, defaulting empty to `text`,
+  returning `400 bad_request` on unknown values).
 - **Active streams are never burned:** Once streaming begins, `Cancel` returns
   `409 streaming` and `settle` skips the room until `MaxTransferDuration`
   (10 minutes). `Cancel`, TTL settlement, and stream start all use Valkey CAS,
@@ -266,11 +273,12 @@ implemented.
 - A holder of the valid 6-digit code can hold up to `MaxPendingPerNetwork`
   slots per network for the 3-minute window by polling `/status` or re-joining
   every ~10 s (spending only `/join` rate-limit tokens). Filling all 10 slots
-  requires at least 4 networks (or an IPv6 `/56` or `/48` prefix, which grants
-  256 or 65,536 `/64` buckets). The sender can decline unwanted rows, but a
-  code holder with many networks can still crowd the room until the sender asks
-  for a new code; a global or per-session join cap is not currently
-  implemented.
+  requires at least 4 networks (or an IPv6 `/48`, bounded by the `/48`
+  aggregate cap at 5× `FLICK_OPEN_RATE_PER_MIN` and the 300/min global `/join`
+  budget). The sender can decline unwanted rows, and `MaxTotalJoinsPerRoom`
+  (30) caps lifetime joins per room so repeated churn cannot grow room metadata
+  indefinitely; under a distributed flood, the global `/join` budget can
+  briefly rate-limit legitimate joiners for up to 60 seconds.
 - A replica killed without `SIGTERM` leaves its open `Status` polls counted for
   up to 20 seconds (`10 s + 10 s`), potentially causing `ErrPollInProgress` for
   that connection until expiry.

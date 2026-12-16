@@ -937,7 +937,8 @@ paths:
         "409":
           description: >-
             `already_connected`: another receiver already holds the transfer.
-            `room_full`: 10 receivers are already waiting.
+            `room_full`: 10 receivers are already waiting, or the room reached
+            its 30 lifetime-join cap.
             `network_full`: 3 receivers from this client network (IPv4
             address or IPv6 /64) are already waiting.
           content:
@@ -951,7 +952,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "429":
-          description: Client network rate limit.
+          description: Rate limit exceeded (per client network, per IPv6 /48 prefix, or global /join budget).
         "503":
           description: Live pipe relay is disabled, or its rendezvous store is temporarily unavailable.
   /api/pipe/status:
@@ -1314,6 +1315,8 @@ paths:
           required: false
           schema:
             type: string
+            enum: [text, file]
+            default: text
         - name: Flick-Encrypted-Filename
           in: header
           required: false
@@ -1341,6 +1344,12 @@ paths:
           description: Sender already active on this session.
         "410":
           description: Rendezvous expired, cancelled, or closed.
+        "413":
+          description: "`payload_too_large`: live stream exceeds the configured maximum file ciphertext size."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "429":
           description: Rate limit exceeded (per client network, 120/min).
           content:

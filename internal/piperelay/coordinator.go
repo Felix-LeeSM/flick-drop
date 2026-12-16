@@ -61,6 +61,8 @@ const (
 	connectionIDLengthBytes = 16
 	// The next joiner gets ErrRoomFull; the session stays alive.
 	MaxPendingConnections = 10
+	// Lifetime join cap per room so repeated churn cannot exhaust room metadata after a code is known.
+	MaxTotalJoinsPerRoom = 30
 	// Per client network (IPv4 address or IPv6 /64), so one network cannot fill the room.
 	MaxPendingPerNetwork = 3
 	// Two leave room for a previous poll still closing; caps goroutines and sockets per connection ID.
@@ -351,6 +353,9 @@ func (c *Coordinator) Join(ctx context.Context, rawCode string, client JoinClien
 		}
 		if r.Selected != "" {
 			return false, ErrAlreadyConnected
+		}
+		if r.NextIndex >= MaxTotalJoinsPerRoom {
+			return false, ErrRoomFull
 		}
 		pending := r.pending()
 		if len(pending) >= MaxPendingConnections {
