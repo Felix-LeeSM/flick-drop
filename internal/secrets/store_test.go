@@ -538,3 +538,58 @@ func TestMaxPlaintextBytesInvertsMaxCiphertextBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreMetadata_LockedInlineReturnsConsumedAndPendingReturnsNotFound(t *testing.T) {
+	ctx := context.Background()
+	conn := openTestDB(t, ctx)
+	store := newTestStore(t, conn)
+	now := time.Date(2026, 6, 17, 10, 0, 0, 0, time.UTC)
+	store.SetNowForTest(func() time.Time { return now })
+
+	created, err := store.Create(ctx, CreateInput{
+		Kind:            KindText,
+		Ciphertext:      testBody,
+		SizeBytes:       testBodyLen,
+		TTLSeconds:      600,
+		MaxViews:        1,
+		AccessProofHash: "correct-proof-hash",
+		AccessKDF:       testAccessKDF,
+		WrappedIdentity: testWrappedIdentity,
+	})
+	if err != nil {
+		t.Fatalf("create model A inline secret: %v", err)
+	}
+
+	// 5 wrong proofs lock the inline secret and delete secret_payloads; Metadata must return ErrConsumed (410).
+	for i := 0; i < maxFailedAccessAttempts; i++ {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("begin tx %d: %v", i, err)
+		}
+		_, err = store.OpenTx(ctx, tx, created.ID, "wrong-proof-hash")
+		if !errors.Is(err, ErrInvalidAccess) {
+			_ = tx.Rollback()
+			t.Fatalf("attempt %d: err = %v, want ErrInvalidAccess", i+1, err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit tx %d: %v", i, err)
+		}
+	}
+	if _, err := store.Metadata(ctx, created.ID); !errors.Is(err, ErrConsumed) {
+		t.Fatalf("Metadata on locked inline secret = %v, want ErrConsumed", err)
+	}
+
+	// Unfinalized pending_upload secret must return ErrNotFound (404) from Metadata.
+	pendingID := "pending-secret-id-0001"
+	if _, err := conn.ExecContext(ctx, `insert into secrets (
+		id, kind, storage_backend, storage_key, state, size_bytes, max_views,
+		created_at, updated_at, expires_at
+	) values ($1, $2, 'oci', 'managed/secrets/pending', 'pending_upload', 4096, 1, $3, $3, $4)`,
+		pendingID, KindFile, now, now.Add(time.Hour),
+	); err != nil {
+		t.Fatalf("insert pending_upload secret: %v", err)
+	}
+	if _, err := store.Metadata(ctx, pendingID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Metadata on pending_upload secret = %v, want ErrNotFound", err)
+	}
+}

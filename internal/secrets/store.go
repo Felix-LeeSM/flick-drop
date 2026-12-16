@@ -519,8 +519,9 @@ func (s *Store) Metadata(ctx context.Context, id string) (Metadata, error) {
 	err := s.db.QueryRowContext(ctx, `select
 			s.id, s.kind, s.access_kdf_params_json, s.size_bytes, s.expires_at, s.consumed_at
 		from secrets s
-		where s.id = $1 and (s.storage_backend <> 'sqlite_blob'
-			or exists (select 1 from secret_payloads p where p.secret_id = s.id))`,
+		where s.id = $1 and s.state = 'active'
+			and (s.consumed_at is not null or s.storage_backend <> 'sqlite_blob'
+				or exists (select 1 from secret_payloads p where p.secret_id = s.id))`,
 		id,
 	).Scan(
 		&metadata.ID,

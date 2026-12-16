@@ -25,32 +25,45 @@ import (
 
 var defaultTracer = otel.Tracer("github.com/Felix-LeeSM/flick-drop/internal/httpapi")
 
+const (
+	createIPv6PrefixMultiplier  = 5
+	createGlobalRatePerMinute   = 120
+	secretMetadataRatePerMinute = 60
+)
+
 type Server struct {
-	db                        *sql.DB
-	secrets                   *secrets.Store
-	requests                  *requests.Store
-	outbox                    *events.OutboxStore
-	newJobID                  func() (string, error)
-	payloadInlineMaxBytes     int64
-	advertisedInlineMaxBytes  int64
-	maxFileBytes              int64
-	allowedOrigin             string
-	internalToken             string
-	metricsToken              string
-	openLimiter               *rateLimiter
-	secretCreateLimiter       *rateLimiter
-	secretFinalizeLimiter     *rateLimiter
-	requestCreateLimiter      *rateLimiter
-	managementLimiter         *rateLimiter
-	requestLimiter            *rateLimiter
-	pipeCoordinator           *piperelay.Coordinator
-	pipeInitLimiter           *rateLimiter
-	pipeJoinLimiter           *rateLimiter
-	pipeJoinIPv6PrefixLimiter *rateLimiter
-	pipeJoinGlobalLimiter     *rateLimiter
-	pipeStatusLimiter         *rateLimiter
-	pipeActionLimiter         *rateLimiter
-	tracer                    trace.Tracer
+	db                         *sql.DB
+	secrets                    *secrets.Store
+	requests                   *requests.Store
+	outbox                     *events.OutboxStore
+	newJobID                   func() (string, error)
+	payloadInlineMaxBytes      int64
+	advertisedInlineMaxBytes   int64
+	maxFileBytes               int64
+	allowedOrigin              string
+	internalToken              string
+	metricsToken               string
+	openLimiter                *rateLimiter
+	secretMetadataLimiter      *rateLimiter
+	secretCreateLimiter        *rateLimiter
+	secretCreateIPv6Limiter    *rateLimiter
+	secretCreateGlobalLimiter  *rateLimiter
+	secretFinalizeLimiter      *rateLimiter
+	requestCreateLimiter       *rateLimiter
+	requestCreateIPv6Limiter   *rateLimiter
+	requestCreateGlobalLimiter *rateLimiter
+	managementLimiter          *rateLimiter
+	requestLimiter             *rateLimiter
+	pipeCoordinator            *piperelay.Coordinator
+	pipeInitLimiter            *rateLimiter
+	pipeInitIPv6PrefixLimiter  *rateLimiter
+	pipeInitGlobalLimiter      *rateLimiter
+	pipeJoinLimiter            *rateLimiter
+	pipeJoinIPv6PrefixLimiter  *rateLimiter
+	pipeJoinGlobalLimiter      *rateLimiter
+	pipeStatusLimiter          *rateLimiter
+	pipeActionLimiter          *rateLimiter
+	tracer                     trace.Tracer
 	// A func keeps the nats package out of httpapi's imports.
 	natsConnected func() bool
 }
@@ -115,27 +128,38 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 	if openRate <= 0 {
 		openRate = 10
 	}
+	createRate := opts.CreateRatePerMinute
+	if createRate <= 0 {
+		createRate = 10
+	}
 	server := Server{
-		db:                       db,
-		secrets:                  secretStore,
-		requests:                 opts.RequestStore,
-		outbox:                   opts.OutboxStore,
-		newJobID:                 events.NewJobID,
-		payloadInlineMaxBytes:    payloadInlineMaxBytes,
-		advertisedInlineMaxBytes: advertisedInlineMaxBytes,
-		maxFileBytes:             maxFileBytes,
-		allowedOrigin:            strings.TrimRight(opts.AllowedOrigin, "/"),
-		internalToken:            opts.InternalToken,
-		metricsToken:             opts.MetricsToken,
-		openLimiter:              limiter("open", opts.OpenRatePerMinute, perResourceID),
-		secretCreateLimiter:      limiter("secret_create", opts.CreateRatePerMinute, perNetwork),
-		secretFinalizeLimiter:    limiter("secret_finalize", opts.OpenRatePerMinute, perNetwork),
-		requestCreateLimiter:     limiter("request_create", opts.CreateRatePerMinute, perNetwork),
-		managementLimiter:        limiter("management", opts.OpenRatePerMinute, perResourceID),
+		db:                         db,
+		secrets:                    secretStore,
+		requests:                   opts.RequestStore,
+		outbox:                     opts.OutboxStore,
+		newJobID:                   events.NewJobID,
+		payloadInlineMaxBytes:      payloadInlineMaxBytes,
+		advertisedInlineMaxBytes:   advertisedInlineMaxBytes,
+		maxFileBytes:               maxFileBytes,
+		allowedOrigin:              strings.TrimRight(opts.AllowedOrigin, "/"),
+		internalToken:              opts.InternalToken,
+		metricsToken:               opts.MetricsToken,
+		openLimiter:                limiter("open", opts.OpenRatePerMinute, perResourceID),
+		secretMetadataLimiter:      limiter("secret_metadata", secretMetadataRatePerMinute, perNetwork),
+		secretCreateLimiter:        limiter("secret_create", opts.CreateRatePerMinute, perNetwork),
+		secretCreateIPv6Limiter:    limiter("secret_create_v6_48", createRate*createIPv6PrefixMultiplier, perNetwork),
+		secretCreateGlobalLimiter:  limiter("secret_create_global", createGlobalRatePerMinute, perNetwork),
+		secretFinalizeLimiter:      limiter("secret_finalize", opts.OpenRatePerMinute, perNetwork),
+		requestCreateLimiter:       limiter("request_create", opts.CreateRatePerMinute, perNetwork),
+		requestCreateIPv6Limiter:   limiter("request_create_v6_48", createRate*createIPv6PrefixMultiplier, perNetwork),
+		requestCreateGlobalLimiter: limiter("request_create_global", createGlobalRatePerMinute, perNetwork),
+		managementLimiter:          limiter("management", opts.OpenRatePerMinute, perResourceID),
 		// One bucket across request IDs: rotating IDs must not bypass the limit or allocate buckets.
 		requestLimiter:            limiter("request", opts.OpenRatePerMinute, perNetwork),
 		pipeCoordinator:           opts.PipeCoordinator,
 		pipeInitLimiter:           limiter("pipe_init", opts.CreateRatePerMinute, perNetwork),
+		pipeInitIPv6PrefixLimiter: limiter("pipe_init_v6_48", createRate*createIPv6PrefixMultiplier, perNetwork),
+		pipeInitGlobalLimiter:     limiter("pipe_init_global", pipeInitGlobalRatePerMinute, perNetwork),
 		pipeJoinLimiter:           limiter("pipe_join", opts.OpenRatePerMinute, perNetwork),
 		pipeJoinIPv6PrefixLimiter: limiter("pipe_join_v6_48", openRate*pipeJoinIPv6PrefixMultiplier, perNetwork),
 		pipeJoinGlobalLimiter:     limiter("pipe_join_global", pipeJoinGlobalRatePerMinute, perNetwork),
@@ -157,15 +181,23 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 	r.Get("/readyz", server.readyz)
 	r.With(server.metricsAuth).Get("/metrics", server.metrics)
 	r.Get("/api/config", server.getConfig)
-	r.With(server.secretCreateLimiter.middleware).Post("/api/secrets", server.createSecret)
+	r.With(
+		server.secretCreateLimiter.middleware,
+		server.secretCreateIPv6Limiter.ipv6PrefixMiddleware,
+		server.secretCreateGlobalLimiter.globalMiddleware,
+	).Post("/api/secrets", server.createSecret)
 	r.With(server.secretFinalizeLimiter.middleware).Post("/api/secrets/{id}/finalize", server.finalizeSecret)
-	r.Get("/api/secrets/{id}", server.getSecretMetadata)
+	r.With(server.secretMetadataLimiter.middleware).Get("/api/secrets/{id}", server.getSecretMetadata)
 	r.With(noStore, server.managementLimiter.middleware).Get("/api/secrets/{id}/management", server.getManagementStatus)
 	r.With(noStore, server.managementLimiter.middleware).Post("/api/secrets/{id}/revoke", server.revokeSecret)
 	r.With(server.openLimiter.middleware).Post("/api/secrets/{id}/open", server.openSecret)
 	r.Route("/api/requests", func(r chi.Router) {
 		r.Use(server.requestReady)
-		r.With(server.requestCreateLimiter.middleware).Post("/", server.createRequest)
+		r.With(
+			server.requestCreateLimiter.middleware,
+			server.requestCreateIPv6Limiter.ipv6PrefixMiddleware,
+			server.requestCreateGlobalLimiter.globalMiddleware,
+		).Post("/", server.createRequest)
 		r.Group(func(r chi.Router) {
 			r.Use(server.requestLimiter.middleware)
 			r.Get("/{id}", server.getRequestInstructions)
@@ -180,7 +212,11 @@ func NewRouter(db *sql.DB, secretStore *secrets.Store, opts Options) http.Handle
 		})
 	})
 	registerPipeRoutes := func(r chi.Router) {
-		r.With(server.pipeInitLimiter.middleware).Post("/init", server.initPipe)
+		r.With(
+			server.pipeInitLimiter.middleware,
+			server.pipeInitIPv6PrefixLimiter.ipv6PrefixMiddleware,
+			server.pipeInitGlobalLimiter.globalMiddleware,
+		).Post("/init", server.initPipe)
 		// /join is the only call accepting a bare 6-digit code, so it carries /64, IPv6 /48, and global caps.
 		// /status long-polls hold a goroutine and socket each, hence their own per-network limit.
 		r.With(

@@ -170,4 +170,56 @@ func TestPipeSendRejectsInvalidKindAndOversizedContentLength(t *testing.T) {
 	if bigRec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized Content-Length status = %d, want 413", bigRec.Code)
 	}
+
+	longName := httptest.NewRequest(http.MethodPost, "/api/pipe/send", strings.NewReader("hi"))
+	longName.Header.Set(pipeCodeHeader, "123456")
+	longName.Header.Set(pipeSenderHeader, "tok")
+	longName.Header.Set("Flick-Kind", "file")
+	longName.Header.Set("Flick-Encrypted-Filename", strings.Repeat("a", pipeEncryptedFilenameMaxBytes+1))
+	longRec := httptest.NewRecorder()
+	router.ServeHTTP(longRec, longName)
+	if longRec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized Flick-Encrypted-Filename status = %d, want 400", longRec.Code)
+	}
+}
+
+func TestCreateInitIPv6Prefix48AndSecretMetadataRateLimits(t *testing.T) {
+	router := NewRouter(nil, nil, Options{CreateRatePerMinute: 2})
+
+	for _, path := range []string{"/api/pipe/init", "/api/secrets"} {
+		for i := 0; i < 2*createIPv6PrefixMultiplier; i++ {
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			req.RemoteAddr = "[2001:db8:cafe:" + strconv.FormatInt(int64(i+1), 16) + "::1]:12345"
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code == http.StatusTooManyRequests {
+				t.Fatalf("%s IPv6 /48 request %d unexpectedly rate limited", path, i+1)
+			}
+		}
+		over := httptest.NewRequest(http.MethodPost, path, nil)
+		over.RemoteAddr = "[2001:db8:cafe:ffff::1]:12345"
+		overRec := httptest.NewRecorder()
+		router.ServeHTTP(overRec, over)
+		if overRec.Code != http.StatusTooManyRequests {
+			t.Fatalf("%s IPv6 /48 beyond aggregate cap = %d, want 429", path, overRec.Code)
+		}
+	}
+
+	metaRouter := NewRouter(nil, nil, Options{})
+	for i := 0; i < secretMetadataRatePerMinute; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/secrets/id-"+strconv.Itoa(i), nil)
+		req.RemoteAddr = "198.51.100.77:12345"
+		rec := httptest.NewRecorder()
+		metaRouter.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("GET /api/secrets/{id} request %d unexpectedly rate limited", i+1)
+		}
+	}
+	overMeta := httptest.NewRequest(http.MethodGet, "/api/secrets/id-over", nil)
+	overMeta.RemoteAddr = "198.51.100.77:12345"
+	overMetaRec := httptest.NewRecorder()
+	metaRouter.ServeHTTP(overMetaRec, overMeta)
+	if overMetaRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("GET /api/secrets/{id} beyond limit = %d, want 429", overMetaRec.Code)
+	}
 }
