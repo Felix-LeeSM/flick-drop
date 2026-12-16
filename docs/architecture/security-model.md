@@ -460,7 +460,19 @@ accepted trade-off until both inline scripts are externalized.
 
 `Strict-Transport-Security` is intentionally not set on the pod (plain `:8080`,
 local `flick.localhost` base ingress); production overlays add HSTS at the
-TLS-terminating ingress (see Transport above).
+TLS-terminating ingress (see Transport above), and `scripts/smoke/canary.sh
+health` verifies both HSTS and TLS 1.2+ on `https://` targets.
+
+### Availability & Rate-Limit Ceilings
+
+- Creation routes (`POST /api/secrets`, `POST /api/requests`, `POST /api/pipe/init`)
+  enforce per-network (`FLICK_CREATE_RATE_PER_MIN`), per-IPv6 `/48` prefix
+  (`5×`), and global (`120/min`) token buckets so IPv6 `/48` subnet rotation
+  cannot exhaust Postgres inline storage or `FLICK_PIPE_MAX_CONCURRENT` (default
+  `100`).
+- Read/finalize routes (`GET /api/secrets/{id}` at `60/min`, `POST /api/secrets/{id}/finalize`
+  at `FLICK_OPEN_RATE_PER_MIN`) enforce per-network rate limits to bound DB and
+  S3 `HeadObject` amplification.
 
 ## Advertising boundary
 

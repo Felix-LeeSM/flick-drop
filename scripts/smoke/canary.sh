@@ -128,6 +128,17 @@ run_health() {
 		log "GET /healthz failed"
 		return 1
 	}
+	if [[ "$base_url" == https://* ]]; then
+		if ! curl -fsSI --max-time 20 "$base_url/" | grep -qi '^strict-transport-security:'; then
+			log "missing Strict-Transport-Security header on $base_url/"
+			return 1
+		fi
+		# TLS 1.1 handshake must fail (minimum TLS 1.2 enforced at edge/ingress).
+		if curl -fsS --max-time 20 --tlsv1.1 --tls-max 1.1 -o /dev/null "$base_url/healthz" 2>/dev/null; then
+			log "TLS 1.1 was accepted on $base_url/healthz (expected TLS 1.2+)"
+			return 1
+		fi
+	fi
 	log "ok"
 }
 
