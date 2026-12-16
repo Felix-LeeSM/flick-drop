@@ -508,6 +508,12 @@ func (s *Store) Get(ctx context.Context, id string) (Secret, error) {
 	return secret, nil
 }
 
+// Shared visibility rule for Metadata and load: active secrets only, hiding inline rows whose
+// payload was already purged unless consumed_at is set (so locked Model A secrets still answer 410).
+const visibleSecretWhere = `s.id = $1 and s.state = 'active'
+	and (s.consumed_at is not null or s.storage_backend <> 'sqlite_blob'
+		or exists (select 1 from secret_payloads p where p.secret_id = s.id))`
+
 func (s *Store) Metadata(ctx context.Context, id string) (Metadata, error) {
 	if id == "" {
 		return Metadata{}, ErrNotFound
@@ -519,9 +525,7 @@ func (s *Store) Metadata(ctx context.Context, id string) (Metadata, error) {
 	err := s.db.QueryRowContext(ctx, `select
 			s.id, s.kind, s.access_kdf_params_json, s.size_bytes, s.expires_at, s.consumed_at
 		from secrets s
-		where s.id = $1 and s.state = 'active'
-			and (s.consumed_at is not null or s.storage_backend <> 'sqlite_blob'
-				or exists (select 1 from secret_payloads p where p.secret_id = s.id))`,
+		where `+visibleSecretWhere,
 		id,
 	).Scan(
 		&metadata.ID,
@@ -795,7 +799,7 @@ func (s *Store) load(ctx context.Context, q queryer, id string) (Secret, sql.Nul
 			s.consumed_at, s.failed_access_count
 		from secrets s
 		left join secret_payloads p on p.secret_id = s.id
-		where s.id = $1 and s.state = 'active'`,
+		where `+visibleSecretWhere,
 		id,
 	).Scan(
 		&secret.ID,
