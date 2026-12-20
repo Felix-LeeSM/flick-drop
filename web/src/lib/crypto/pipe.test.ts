@@ -69,11 +69,15 @@ describe('end-to-end pipe crypto', () => {
 		}
 
 		const ciphertext = await streamToBytes(
-			await encryptToRecipient(receiver.recipient, plaintextStream(payload))
+			await encryptToRecipient(receiver.recipient, plaintextStream(payload)),
+			256 * 1024
 		);
 
 		expect(
-			await streamToBytes(await decryptWith(receiver.identity, plaintextStream(ciphertext)))
+			await streamToBytes(
+				await decryptWith(receiver.identity, plaintextStream(ciphertext)),
+				256 * 1024
+			)
 		).toEqual(payload);
 		await expect(decryptWith(other.identity, ciphertext)).rejects.toThrow();
 	});
@@ -95,7 +99,7 @@ describe('end-to-end pipe crypto', () => {
 		ciphertext[ciphertext.length - 1] ^= 0xff;
 
 		await expect(
-			streamToText(await decryptWith(receiver.identity, plaintextStream(ciphertext)))
+			streamToText(await decryptWith(receiver.identity, plaintextStream(ciphertext)), 1024)
 		).rejects.toThrow();
 	});
 });
@@ -499,7 +503,7 @@ describe('client API hooks', () => {
 		expect(res.kind).toBe('text');
 		expect(res.encryptedFilename).toBe('none');
 
-		const receivedText = await streamToText(res.stream);
+		const receivedText = await streamToText(res.stream, 1024);
 		expect(receivedText).toBe('streamed stream');
 
 		await expect(

@@ -286,3 +286,52 @@ func TestAllPublicAPIRoutesEnforceRateLimiting(t *testing.T) {
 		t.Fatalf("checked only %d public /api/* routes, expected >= 20", checked)
 	}
 }
+
+func TestAllPublicAPIRoutesEnforceSecurityHeaders(t *testing.T) {
+	// Every public /api/* route must emit nosniff and, except static config, Cache-Control: no-store.
+	cacheableAllowlist := map[string]bool{
+		"GET /api/config": true,
+	}
+
+	router := NewRouter(nil, nil, Options{
+		OpenRatePerMinute:   60,
+		CreateRatePerMinute: 60,
+		RequestStore:        &requests.Store{},
+		PipeCoordinator:     &piperelay.Coordinator{},
+	})
+	routes, ok := router.(chi.Routes)
+	if !ok {
+		t.Fatalf("router %T does not implement chi.Routes", router)
+	}
+
+	var checked int
+	err := chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if !strings.HasPrefix(route, "/api/") {
+			return nil
+		}
+		key := method + " " + route
+		checked++
+
+		path := strings.ReplaceAll(route, "{id}", "test-id-123")
+		req := httptest.NewRequest(method, path, nil)
+		req.RemoteAddr = "198.51.100.201:12345"
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("public route %s X-Content-Type-Options = %q, want nosniff (status %d)", key, got, rec.Code)
+		}
+		if !cacheableAllowlist[key] {
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("public route %s Cache-Control = %q, want no-store (status %d)", key, got, rec.Code)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("chi.Walk: %v", err)
+	}
+	if checked < 20 {
+		t.Fatalf("checked only %d public /api/* routes, expected >= 20", checked)
+	}
+}

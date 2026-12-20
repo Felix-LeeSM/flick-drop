@@ -65,12 +65,11 @@ func Load() (Config, error) {
 		InternalToken: getenv("FLICK_INTERNAL_TOKEN", ""),
 		MetricsToken:  getenv("FLICK_METRICS_TOKEN", ""),
 		// Full OTLP/HTTP URL; empty disables tracing.
-		OTLPEndpoint:       getenv("FLICK_OTLP_ENDPOINT", ""),
-		InternalAPIBaseURL: getenv("FLICK_INTERNAL_API_BASE_URL", "http://localhost:8080"),
-		APIAddr:            getenv("FLICK_API_ADDR", ":8080"),
-		APIDatabaseURL:     getenv("FLICK_DATABASE_URL", ""),
-		WorkerDatabaseURL:  getenv("FLICK_WORKER_DATABASE_URL", ""),
-		// An explicitly empty value disables the listener.
+		OTLPEndpoint:          getenv("FLICK_OTLP_ENDPOINT", ""),
+		InternalAPIBaseURL:    getenv("FLICK_INTERNAL_API_BASE_URL", "http://localhost:8080"),
+		APIAddr:               getenv("FLICK_API_ADDR", ":8080"),
+		APIDatabaseURL:        getenv("FLICK_DATABASE_URL", ""),
+		WorkerDatabaseURL:     getenv("FLICK_WORKER_DATABASE_URL", ""),
 		WorkerMetricsAddr:     getenv("FLICK_WORKER_METRICS_ADDR", ":9091"),
 		ValkeyAddr:            getenv("FLICK_VALKEY_ADDR", ""),
 		RateLimitKeySalt:      getenv("FLICK_RATELIMIT_KEY_SALT", ""),
