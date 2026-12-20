@@ -129,8 +129,8 @@ run_health() {
 		return 1
 	}
 	local api_headers
-	api_headers="$(curl -sSI --max-time 20 "$base_url/api/secrets/canary-nonexistent-header-check")" || {
-		log "HEAD /api/secrets/canary-nonexistent-header-check failed"
+	api_headers="$(curl -sSD - -o /dev/null --max-time 20 "$base_url/api/secrets/canary-nonexistent-header-check")" || {
+		log "GET /api/secrets/canary-nonexistent-header-check failed"
 		return 1
 	}
 	if ! printf '%s\n' "$api_headers" | grep -qi '^cache-control:.*no-store'; then

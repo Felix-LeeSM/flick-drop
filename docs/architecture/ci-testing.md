@@ -445,12 +445,15 @@ The job builds the `flick` CLI from `cmd/flick` and runs
 `scripts/smoke/canary.sh` three times, one workflow step per check, so a
 failed run shows which path broke:
 
-- `health`: `GET /healthz` on the public origin answers 2xx. Behind the
-  `deploy/base/ingress.yaml` routing this is the web pod; the API is reached by
-  the next two checks. When `FLICK_CANARY_URL` uses `https://`, `health` also
-  verifies that `/` emits `Strict-Transport-Security` and that a TLS 1.1
-  handshake (`curl --tlsv1.1 --tls-max 1.1`) is rejected, catching out-of-repo
-  ingress or CDN transport regressions automatically.
+- `health`: `GET /healthz` on the public origin answers 2xx (behind
+  `deploy/base/ingress.yaml` this hits the web pod), and
+  `GET /api/secrets/canary-nonexistent-header-check` emits
+  `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` from the API.
+  When `FLICK_CANARY_URL` uses `https://`, `health` also verifies that `/` emits
+  `Strict-Transport-Security`, `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`, and
+  that a TLS 1.1 handshake (`curl --tlsv1.1 --tls-max 1.1`) is rejected,
+  catching out-of-repo ingress or CDN transport regressions automatically.
 - `text`: `flick send` a random 64-character text with the 5-minute minimum
   TTL, `flick open` the link at once, and compare the bytes. This covers the
   inline create/open path.
