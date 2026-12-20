@@ -33,8 +33,19 @@ Check these in order:
 1. Scope: PR matches the linked issue and milestone.
 2. Metadata: type, area, risk, and review labels match changed paths.
 3. Size: PR is small enough for accurate review, or the size exception is clear.
-4. Security: no plaintext, passphrases, derived keys, credentials, or private
-   deployment values are exposed.
+4. Security:
+   - Confidentiality: no plaintext, passphrases, derived keys, credentials, or
+     private deployment values are exposed.
+   - Resource bounds (DoS): new endpoints, streams, long-polls, headers, or
+     browser buffers enforce size, concurrency, and rate limits against
+     unauthenticated or single-token callers.
+   - Oracle order: auth and existence checks (e.g. `conn == nil`,
+     `senderMatches`) run before state checks (e.g. `ended()`, `consumed_at`).
+   - Cross-path impact: state mutations or payload cleanup preserve invariants
+     of other read paths (`Metadata`, management, reaper, CLI, web).
+   - Local-to-production parity: behavior holds with relative
+     `PUBLIC_FLICK_API_BASE_URL=/`, Cloudflare 100s timeouts, IPv6 `/48`
+     bucketing, and multi-replica deployments.
 5. Ownership: API owns the `flick_api` database; worker owns `flick_worker`;
    NATS carries IDs and safe metadata only.
 6. Contracts: OpenAPI/event/env/docs are updated with behavior changes.

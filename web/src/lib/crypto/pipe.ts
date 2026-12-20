@@ -34,7 +34,7 @@ export async function decryptPipeFilename(identity: string, encrypted: string): 
 
 async function readStreamChunks(
 	stream: ReadableStream<Uint8Array>,
-	maxBytes?: number
+	maxBytes: number
 ): Promise<{ chunks: Uint8Array[]; totalLength: number }> {
 	const reader = stream.getReader();
 	const chunks: Uint8Array[] = [];
@@ -47,7 +47,7 @@ async function readStreamChunks(
 		}
 		if (value) {
 			totalLength += value.length;
-			if (maxBytes !== undefined && totalLength > maxBytes) {
+			if (totalLength > maxBytes) {
 				await reader.cancel().catch(() => undefined);
 				throw new PipeRelayError(
 					'payload_too_large',
@@ -64,7 +64,7 @@ async function readStreamChunks(
 
 export async function streamToBytes(
 	stream: ReadableStream<Uint8Array>,
-	maxBytes?: number
+	maxBytes: number
 ): Promise<Uint8Array> {
 	const { chunks, totalLength } = await readStreamChunks(stream, maxBytes);
 	const result = new Uint8Array(totalLength);
@@ -78,7 +78,7 @@ export async function streamToBytes(
 
 export async function streamToBlob(
 	stream: ReadableStream<Uint8Array>,
-	maxBytes?: number
+	maxBytes: number
 ): Promise<{ blob: Blob; size: number }> {
 	const { chunks, totalLength } = await readStreamChunks(stream, maxBytes);
 	return {
@@ -89,7 +89,7 @@ export async function streamToBlob(
 
 export async function streamToText(
 	stream: ReadableStream<Uint8Array>,
-	maxBytes?: number
+	maxBytes: number
 ): Promise<string> {
 	const bytes = await streamToBytes(stream, maxBytes);
 	return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -470,9 +470,11 @@ export async function sendPipeStream(options: SendPipeOptions): Promise<number> 
 	}
 
 	// Chromium streams request bodies only over HTTP/2 and a failed fetch consumes the stream,
-	// so buffer for non-https targets (plaintext HTTP/1.1 local dev).
+	// so buffer for non-https targets (plaintext HTTP/1.1 local dev); the API caps upload size.
 	const streamRequestBody = shouldStreamPipeBody(normalized);
-	const body: BodyInit = streamRequestBody ? stream : (await streamToBlob(stream)).blob;
+	const body: BodyInit = streamRequestBody
+		? stream
+		: (await streamToBlob(stream, Number.POSITIVE_INFINITY)).blob;
 
 	const init: RequestInit = { method: 'POST', headers, body, signal };
 	if (streamRequestBody) {

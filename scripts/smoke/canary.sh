@@ -128,9 +128,39 @@ run_health() {
 		log "GET /healthz failed"
 		return 1
 	}
+	local api_headers
+	api_headers="$(curl -sSI --max-time 20 "$base_url/api/secrets/canary-nonexistent-header-check")" || {
+		log "HEAD /api/secrets/canary-nonexistent-header-check failed"
+		return 1
+	}
+	if ! printf '%s\n' "$api_headers" | grep -qi '^cache-control:.*no-store'; then
+		log "missing Cache-Control: no-store on $base_url/api/secrets/*"
+		return 1
+	fi
+	if ! printf '%s\n' "$api_headers" | grep -qi '^x-content-type-options:.*nosniff'; then
+		log "missing X-Content-Type-Options: nosniff on $base_url/api/secrets/*"
+		return 1
+	fi
 	if [[ "$base_url" == https://* ]]; then
-		if ! curl -fsSI --max-time 20 "$base_url/" | grep -qi '^strict-transport-security:'; then
+		local root_headers
+		root_headers="$(curl -fsSI --max-time 20 "$base_url/")" || {
+			log "HEAD $base_url/ failed"
+			return 1
+		}
+		if ! printf '%s\n' "$root_headers" | grep -qi '^strict-transport-security:'; then
 			log "missing Strict-Transport-Security header on $base_url/"
+			return 1
+		fi
+		if ! printf '%s\n' "$root_headers" | grep -qi '^x-frame-options:.*deny'; then
+			log "missing X-Frame-Options: DENY header on $base_url/"
+			return 1
+		fi
+		if ! printf '%s\n' "$root_headers" | grep -qi '^x-content-type-options:.*nosniff'; then
+			log "missing X-Content-Type-Options: nosniff header on $base_url/"
+			return 1
+		fi
+		if ! printf '%s\n' "$root_headers" | grep -qi '^referrer-policy:.*no-referrer'; then
+			log "missing Referrer-Policy: no-referrer header on $base_url/"
 			return 1
 		fi
 		# TLS 1.1 handshake must fail (minimum TLS 1.2 enforced at edge/ingress).
