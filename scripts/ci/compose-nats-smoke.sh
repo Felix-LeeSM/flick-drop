@@ -18,9 +18,11 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 cleanup() {
-  docker compose -p "$project" down -v >/dev/null 2>&1 || true
+  docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 docker compose -p "$project" up -d nats
 

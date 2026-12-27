@@ -42,6 +42,8 @@ cleanup() {
   k3d cluster delete "$cluster" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 wait_http() {
   local url="$1"
