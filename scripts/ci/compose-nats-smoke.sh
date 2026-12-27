@@ -17,12 +17,27 @@ if ! docker info >/dev/null 2>&1; then
   exit 0
 fi
 
+nats_id=
 cleanup() {
-  docker compose -p "$project" down -v >/dev/null 2>&1 || true
+  docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true
+  if [[ -n "$nats_id" ]]; then
+    local id
+    while IFS= read -r id; do
+      if [[ -n "$id" && "$id" != "$nats_id" ]]; then
+        docker image rm "$id" >/dev/null 2>&1 || true
+      fi
+    done < <(docker images --no-trunc --format '{{.ID}}' nats)
+  fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 docker compose -p "$project" up -d nats
+nats_ref=$(docker compose -p "$project" images -q nats | head -n 1 || true)
+if [[ -n "$nats_ref" ]]; then
+  nats_id=$(docker image inspect --format '{{.Id}}' "$nats_ref" 2>/dev/null || true)
+fi
 
 for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8222/varz >/tmp/flick-nats-varz.json; then
