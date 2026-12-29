@@ -117,7 +117,7 @@ data:
           "targets": [{"expr": "sum by (DownstreamStatus) (rate({namespace=\"kube-system\", app=\"traefik\"} | json DownstreamStatus=\"DownstreamStatus\" | __error__=\"\" [2m])) * 60", "legendFormat": "{{DownstreamStatus}}"}] },
         { "type": "bargauge", "title": "최근 1시간 인기 경로", "datasource": "loki", "gridPos": {"x": 12, "y": 20, "w": 12, "h": 8},
           "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
-          "targets": [{"instant": true, "expr": "topk(10, sum by (RequestPath) (count_over_time({namespace=\"kube-system\", app=\"traefik\"} | json RequestPath=\"RequestPath\" | __error__=\"\" [1h])))", "legendFormat": "{{RequestPath}}"}] }
+          "targets": [{"queryType": "instant", "expr": "topk(10, sum by (RequestPath) (count_over_time({namespace=\"kube-system\", app=\"traefik\"} | json RequestPath=\"RequestPath\" | __error__=\"\" [1h])))", "legendFormat": "{{RequestPath}}"}] }
       ]
     }
   errors.json: |
