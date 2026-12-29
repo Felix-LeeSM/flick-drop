@@ -30,6 +30,14 @@ data:
             type: A
             port: 8080
 
+      - job_name: loki
+        static_configs:
+          - targets: ['loki:3100']
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: 'loki_boltdb_shipper_retention_sweeper_marker_files_(current|deleted_total)|loki_compactor_apply_retention_last_successful_run_timestamp_seconds|process_start_time_seconds'
+            action: keep
+
       - job_name: kube-state-metrics
         static_configs:
           - targets: ['kube-state-metrics:8080']

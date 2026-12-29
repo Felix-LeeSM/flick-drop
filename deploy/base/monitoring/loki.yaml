@@ -1,4 +1,4 @@
-# ClusterIP only; Grafana is the only reader. Retention is deliberately short (7 days) on a free-tier node.
+# ClusterIP only. Keep seven days on the small PVC.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -38,14 +38,19 @@ data:
           index:
             prefix: index_
             period: 24h
-    # Retention applies only when the compactor's retention_enabled is true;
-    # otherwise deleted-window data would pile up on the small PVC.
+    querier:
+      max_concurrent: 2
     limits_config:
       retention_period: 168h
+      max_query_lookback: 168h
+      query_timeout: 45s
+      max_query_parallelism: 2
+      tsdb_max_query_parallelism: 2
       allow_structured_metadata: false
     compactor:
       working_directory: /loki/compactor
       retention_enabled: true
+      retention_delete_worker_count: 4
       delete_request_store: filesystem
 ---
 apiVersion: apps/v1
@@ -79,9 +84,26 @@ spec:
           imagePullPolicy: IfNotPresent
           args:
             - -config.file=/etc/loki/loki.yml
+          env:
+            - name: GOMEMLIMIT
+              value: 600MiB
           ports:
             - name: http
               containerPort: 3100
+          startupProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
           readinessProbe:
             httpGet:
               path: /ready
@@ -91,11 +113,11 @@ spec:
             timeoutSeconds: 5
           resources:
             requests:
-              cpu: 50m
-              memory: 128Mi
+              cpu: 100m
+              memory: 256Mi
             limits:
-              cpu: 250m
-              memory: 384Mi
+              cpu: 500m
+              memory: 768Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -108,6 +130,9 @@ spec:
               readOnly: true
             - name: data
               mountPath: /loki
+            # The retention sweeper opens marker-view files in /tmp.
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: config
           configMap:
@@ -115,6 +140,9 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: loki-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
 ---
 apiVersion: v1
 kind: Service

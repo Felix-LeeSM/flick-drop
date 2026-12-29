@@ -511,6 +511,14 @@ transit congestion and TCP packet loss. At 300 KB/s, a 256 MiB download takes
    stream ciphertext through the API (`internal/storage/object.go`), so R2 adds
    free-tier capacity, not a download path that bypasses the origin.
 
+   In the R2 bucket settings, configure a [CORS policy](https://developers.cloudflare.com/r2/buckets/cors/)
+   with the exact Flick web origin (scheme, hostname and port, without a path)
+   in `AllowedOrigins`, `PUT` in `AllowedMethods`, and `Content-Type` in
+   `AllowedHeaders`. Keep the bucket private. The browser uses a presigned URL.
+   Verify a large browser upload to each backend, including the `OPTIONS`
+   preflight, `PUT`, and API finalize. The CLI can succeed even when browser
+   uploads fail because it does not enforce CORS.
+
 ## Smoke Test
 
 Use the application UI to create and open:
