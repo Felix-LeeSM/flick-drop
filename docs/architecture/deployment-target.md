@@ -127,6 +127,11 @@ valkey:
 nats:
   request: 64Mi memory, 25m cpu
   limit:   256Mi memory, 250m cpu
+
+loki (opt-in monitoring):
+  request: 256Mi memory, 100m cpu
+  limit:   768Mi memory, 500m cpu
+  /tmp:    256Mi emptyDir on node disk for retention marker processing
 ```
 
 ### Rollout and Placement

@@ -18,7 +18,7 @@ rendered="$(mktemp)"
 trap 'rm -f "$rendered"' EXIT
 
 rendered_any=0
-for manifest_dir in deploy/base deploy/k3d; do
+for manifest_dir in deploy/base deploy/k3d deploy/base/monitoring; do
   if [ ! -f "$manifest_dir/kustomization.yaml" ]; then
     continue
   fi

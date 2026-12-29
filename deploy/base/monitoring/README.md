@@ -167,13 +167,49 @@ PVC with 7-day retention enforced by the compactor (`retention_period: 168h`,
 `retention_enabled: true`). Do not remove the retention flags or the PVC will
 grow without bound.
 
-Loki is ClusterIP-only, and Grafana is the only reader. Inspect directly with:
+Keep the root filesystem read-only and mount the 256 MiB disk-backed
+`emptyDir` at `/tmp`. The retention sweeper creates temporary marker views
+there. Repeated `failed to process marks` warnings require checking that
+mount and available disk space. Never clear marker files by hand.
+
+Loki requests 100m CPU and 256 MiB memory, with limits of 500m and 768 MiB.
+The Go heap and runtime have a soft 600 MiB budget. The querier runs at most
+two concurrent tasks, with parallelism capped at two and a 45-second timeout.
+The startup probe allows ten minutes for recovery. After startup, six
+consecutive failed `/ready` checks at 30-second intervals trigger a restart.
+Readiness removes unhealthy pods from the service sooner.
+
+Loki is ClusterIP-only. Inspect directly with:
 
 ```sh
 kubectl -n flick port-forward service/loki 13100:3100
 curl -fsS 'http://127.0.0.1:13100/loki/api/v1/query_range' \
   --data-urlencode 'query=sum by (DownstreamStatus) (rate({namespace="kube-system", app="traefik"} | json [5m]))'
 ```
+
+### Loki alerts
+
+`vmsingle.yaml` scrapes the Loki service every 30 seconds. Grafana evaluates
+`grafana-alerts.yaml` every minute against VictoriaMetrics, so evaluation
+does not need the Loki query API. Check **Alerting → Alert rules → Flick**.
+
+| Signal | When the rule fires |
+| --- | --- |
+| Unreachable service or absent scrape | 2 minutes |
+| Working set above 85% of the container limit | 5 minutes |
+| Container restart | Any increase in 10 minutes |
+| Compactor stalled | Last retention success or startup over 45 minutes ago for 10 minutes |
+| Sweeper stalled | Eligible markers remain with no deletions in 15 minutes for another 15 minutes |
+
+Missing data and evaluation errors enter the alerting state. For off-cluster
+delivery, provision a contact point and notification policy in the private
+overlay or monitor Grafana's alert state externally. Keep destinations and
+credentials outside this repository. Monitor Grafana itself independently.
+
+After changing scrape configuration, wait for the ConfigMap volume to
+refresh and POST to `/-/reload` on the private VictoriaMetrics service.
+Check `up{job="loki"}` after two scrape intervals. Restart Grafana after
+changes to provisioned alert rules and verify all five rules evaluate.
 
 ## Alloy (Log Shipper)
 
@@ -234,12 +270,12 @@ dropped).
 
 ## Grafana (Admin Dashboards)
 
-Grafana provisions two Korean-labeled dashboards (`grafana.yaml`) pinned to UTC
+Grafana provisions three Korean-labeled dashboards (`grafana.yaml`) pinned to UTC
 (`timezone: utc`).
 
 ### Usage, queue, and access dashboard (`usage.json`)
 
-Titled `Flick 사용량·큐·접속`, with a selectable `버킷` variable (1분, 15분,
+Titled `Flick 사용량·큐·접속`, with a six-hour default range, a selectable `버킷` variable (1분, 15분,
 1시간, 1일 in UTC) and a `오늘(UTC 00:00부터)` shortcut:
 
 - **Delivery counters:** `전달 생성 (${window:text})`, `열람 (${window:text})`,
@@ -248,9 +284,21 @@ Titled `Flick 사용량·큐·접속`, with a selectable `버킷` variable (1분
   `실행 중인 프로세스`, and `파드 단계별 수(flick)`.
 - **Queues:** `outbox 백로그(발행 대기)`, `outbox 발행, 분당`, and
   `worker 작업, 분당`.
-- **Access logs and errors (Loki):** `상태코드별 요청, 분당(traefik 접속 로그)`,
-  `최근 1시간 인기 경로` (by masked path pattern), `앱 에러, 분당` (`level=ERROR`
-  lines), `실패한 요청 4xx/5xx, 분당(traefik)`, and `최근 에러 로그`.
+- **Access logs (Loki)** include `상태코드별 요청, 분당(traefik 접속 로그)`
+  and `최근 1시간 인기 경로` (by masked path pattern).
+
+### Errors and failed requests dashboard (`errors.json`)
+
+`Flick 에러·실패 요청` defaults to the last hour. Links between the usage and
+error dashboards preserve the selected time range.
+
+- Check `Loki 연결`, `Loki 메모리 사용률` and `Loki 삭제 대기 마커` before
+  interpreting an empty log panel. These panels read VictoriaMetrics.
+- `앱 에러, 분당` and `최근 에러 로그` show the rate and log lines for JSON
+  records with `level=ERROR` in the Flick namespace.
+- `실패한 요청 4xx/5xx, 분당(traefik)` groups failed requests by HTTP status.
+  Browser console errors and direct browser uploads to object storage bypass
+  Traefik and are outside these panels.
 
 ### Cluster dashboard (`cluster.json`)
 

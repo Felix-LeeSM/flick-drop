@@ -56,7 +56,7 @@ data:
       "timezone": "utc",
       "schemaVersion": 39,
       "refresh": "1m",
-      "time": { "from": "now-7d", "to": "now" },
+      "time": { "from": "now-6h", "to": "now" },
       "templating": { "list": [
         { "name": "window", "label": "버킷", "type": "custom", "hide": 0,
           "query": "1분 : 1m,15분 : 15m,1시간 : 1h,1일 : 1d",
@@ -70,7 +70,8 @@ data:
       ] },
       "links": [
         { "title": "오늘(UTC 00:00부터)", "type": "link", "icon": "clock",
-          "url": "/d/flick-usage?from=now/d&to=now/d" }
+          "url": "/d/flick-usage?from=now/d&to=now/d" },
+        { "title": "에러·실패 요청", "type": "link", "url": "/d/flick-errors", "keepTime": true }
       ],
       "panels": [
         { "type": "timeseries", "title": "전달 생성 (${window:text})", "interval": "$window", "datasource": "vmsingle", "gridPos": {"x": 0, "y": 0, "w": 8, "h": 8},
@@ -112,22 +113,45 @@ data:
 
         { "type": "timeseries", "title": "상태코드별 요청, 분당(traefik 접속 로그)", "datasource": "loki", "gridPos": {"x": 0, "y": 20, "w": 12, "h": 8},
           "description": "traefik 접속 로그입니다(ops 오버레이에서 JSON 형식으로 내보냅니다).",
-          "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
-          "targets": [{"expr": "sum by (DownstreamStatus) (rate({namespace=\"kube-system\", app=\"traefik\"} | json [2m]))", "legendFormat": "{{DownstreamStatus}}"}] },
-        { "type": "timeseries", "title": "최근 1시간 인기 경로", "datasource": "loki", "gridPos": {"x": 12, "y": 20, "w": 12, "h": 8},
           "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
-          "targets": [{"expr": "topk(10, sum by (RequestPath) (count_over_time({namespace=\"kube-system\", app=\"traefik\"} | json [1h])))", "legendFormat": "{{RequestPath}}"}] },
-
-        { "type": "timeseries", "title": "앱 에러, 분당", "datasource": "loki", "gridPos": {"x": 0, "y": 36, "w": 12, "h": 8},
+          "targets": [{"expr": "sum by (DownstreamStatus) (rate({namespace=\"kube-system\", app=\"traefik\"} | json DownstreamStatus=\"DownstreamStatus\" | __error__=\"\" [2m])) * 60", "legendFormat": "{{DownstreamStatus}}"}] },
+        { "type": "bargauge", "title": "최근 1시간 인기 경로", "datasource": "loki", "gridPos": {"x": 12, "y": 20, "w": 12, "h": 8},
+          "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+          "targets": [{"queryType": "instant", "expr": "topk(10, sum by (RequestPath) (count_over_time({namespace=\"kube-system\", app=\"traefik\"} | json RequestPath=\"RequestPath\" | __error__=\"\" [1h])))", "legendFormat": "{{RequestPath}}"}] }
+      ]
+    }
+  errors.json: |
+    {
+      "uid": "flick-errors",
+      "title": "Flick 에러·실패 요청",
+      "tags": ["flick"],
+      "timezone": "utc",
+      "schemaVersion": 39,
+      "refresh": "1m",
+      "time": { "from": "now-1h", "to": "now" },
+      "links": [
+        { "title": "사용량·큐·접속", "type": "link", "url": "/d/flick-usage", "keepTime": true }
+      ],
+      "panels": [
+        {"type": "stat", "title": "Loki 연결", "datasource": "vmsingle", "gridPos": {"x": 0, "y": 0, "w": 8, "h": 4},
+          "fieldConfig": {"defaults": {"mappings": [{"type": "value", "options": {"0": {"text": "연결 실패", "color": "red"}, "1": {"text": "정상", "color": "green"}}}], "noValue": "수집 중단"}, "overrides": []},
+          "targets": [{"expr": "min(up{job=\"loki\"}) or vector(0)", "instant": true, "refId": "A"}]},
+        {"type": "stat", "title": "Loki 메모리 사용률", "datasource": "vmsingle", "gridPos": {"x": 8, "y": 0, "w": 8, "h": 4},
+          "fieldConfig": {"defaults": {"unit": "percentunit", "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 0.85, "color": "red"}]}}, "overrides": []},
+          "targets": [{"expr": "max(container_memory_working_set_bytes{namespace=\"flick\",container=\"loki\"}) / max(kube_pod_container_resource_limits{namespace=\"flick\",container=\"loki\",resource=\"memory\"})", "instant": true, "refId": "A"}]},
+        {"type": "stat", "title": "Loki 삭제 대기 마커", "datasource": "vmsingle", "gridPos": {"x": 16, "y": 0, "w": 8, "h": 4},
+          "fieldConfig": {"defaults": {"unit": "short", "noValue": "수집 중단"}, "overrides": []},
+          "targets": [{"expr": "sum(loki_boltdb_shipper_retention_sweeper_marker_files_current{job=\"loki\"})", "instant": true, "refId": "A"}]},
+        { "type": "timeseries", "title": "앱 에러, 분당", "datasource": "loki", "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
           "description": "flick-api와 flick-worker가 남기는 JSON 구조화 slog ERROR 기록입니다.",
           "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
-          "targets": [{"expr": "sum by (app) (rate({namespace=\"flick\"} | json | level=\"ERROR\" [5m])) * 60", "legendFormat": "{{app}}"}] },
-        { "type": "timeseries", "title": "실패한 요청 4xx/5xx, 분당(traefik)", "datasource": "loki", "gridPos": {"x": 12, "y": 36, "w": 12, "h": 8},
-          "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
-          "targets": [{"expr": "sum by (DownstreamStatus) (rate({namespace=\"kube-system\", app=\"traefik\"} | json | DownstreamStatus =~ \"[45]..\" [5m])) * 60", "legendFormat": "{{DownstreamStatus}}"}] },
-        { "type": "logs", "title": "최근 에러 로그", "datasource": "loki", "gridPos": {"x": 0, "y": 44, "w": 24, "h": 12},
+          "targets": [{"expr": "sum by (app) (rate({namespace=\"flick\"} |= \"ERROR\" | json level=\"level\" | __error__=\"\" | level=\"ERROR\" [5m])) * 60", "legendFormat": "{{app}}"}] },
+        { "type": "timeseries", "title": "실패한 요청 4xx/5xx, 분당(traefik)", "datasource": "loki", "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+          "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+          "targets": [{"expr": "sum by (DownstreamStatus) (rate({namespace=\"kube-system\", app=\"traefik\"} | json DownstreamStatus=\"DownstreamStatus\" | __error__=\"\" | DownstreamStatus =~ \"[45]..\" [5m])) * 60", "legendFormat": "{{DownstreamStatus}}"}] },
+        { "type": "logs", "title": "최근 에러 로그", "datasource": "loki", "gridPos": {"x": 0, "y": 12, "w": 24, "h": 12},
           "description": "앱 ERROR 원문입니다(아래가 최신). 시간 범위를 바꾸거나 Explore에서 전문 검색하세요.",
-          "targets": [{"expr": "{namespace=\"flick\"} | json | level=\"ERROR\"", "refId": "A"}] }
+          "targets": [{"expr": "{namespace=\"flick\"} |= \"ERROR\" | json level=\"level\" | __error__=\"\" | level=\"ERROR\"", "refId": "A"}] }
       ]
     }
   cluster.json: |
@@ -378,6 +402,9 @@ spec:
                 - ALL
             readOnlyRootFilesystem: true
           volumeMounts:
+            - name: alerts
+              mountPath: /etc/grafana/provisioning/alerting
+              readOnly: true
             - name: datasources
               mountPath: /etc/grafana/provisioning/datasources
               readOnly: true
@@ -393,6 +420,9 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        - name: alerts
+          configMap:
+            name: grafana-alerts
         - name: datasources
           configMap:
             name: grafana-datasources
