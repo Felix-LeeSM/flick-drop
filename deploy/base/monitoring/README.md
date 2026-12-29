@@ -12,6 +12,10 @@ This directory contains lightweight, opt-in observability add-ons for the Flick
 cluster. They are not included in `deploy/base/kustomization.yaml` and must be
 applied separately after `deploy/base`.
 
+**Upgrading an existing installation?** Check the Grafana data volume before
+applying any manifests. If it uses `emptyDir`, [migrate the live database
+first](#grafana-persistence-and-upgrades). Replacing that pod removes its data.
+
 ## kube-state-metrics (Pod Status)
 
 Exposes pod and node status metrics in Prometheus text format without polling
