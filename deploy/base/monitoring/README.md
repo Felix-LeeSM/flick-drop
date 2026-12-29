@@ -12,6 +12,10 @@ This directory contains lightweight, opt-in observability add-ons for the Flick
 cluster. They are not included in `deploy/base/kustomization.yaml` and must be
 applied separately after `deploy/base`.
 
+**Upgrading an existing installation?** Check the Grafana data volume before
+applying any manifests. If it uses `emptyDir`, [migrate the live database
+first](#grafana-persistence-and-upgrades). Replacing that pod removes its data.
+
 ## kube-state-metrics (Pod Status)
 
 Exposes pod and node status metrics in Prometheus text format without polling
@@ -348,6 +352,30 @@ IPs to `kube_pod_info`.
   provisioned automatically. Anonymous access is disabled, and admin credentials
   come from the `grafana-admin` Secret (replace the base placeholder in the ops
   overlay before exposing ingress). Base ingress uses `grafana.localhost`; the
-  ops overlay patches it to `grafana.<domain>` with cert-manager TLS. Grafana
-  data is an `emptyDir` on purpose: provisioning recreates everything except
-  saved dashboard edits, which do not survive a restart by design.
+  ops overlay patches it to `grafana.<domain>` with cert-manager TLS.
+
+### Grafana persistence and upgrades
+
+The 1 GiB `grafana-data` claim holds SQLite under `/var/lib/grafana`, including
+login sessions, user preferences and dashboards created in Grafana. Provisioned
+dashboards and alerts remain file-managed. Plugins and scratch space use
+separate temporary volumes. Keep one replica and the `Recreate` strategy so
+two Grafana processes never write the same database. Expect a short outage
+during replacement. Local storage pins the claim to its node.
+
+**Before upgrading from an ephemeral data volume**, keep the existing pod
+running. Applying the new Deployment first destroys the old database.
+
+1. Create only the `grafana-data` claim and mount it on a temporary pod on
+   the Grafana node. Confirm that the destination is empty and writable by
+   UID 472. Preserve any existing encryption key configuration.
+2. Pause user changes. Take a consistent SQLite online backup of the live
+   `grafana.db` into private storage. Restore it to the claim with owner
+   472:472 and mode 0600. Verify `PRAGMA integrity_check` and the expected
+   account and preference records. Never commit or print the database.
+3. Remove the temporary pod, keep the claim, then deploy Grafana. Check an
+   existing login and a saved preference before and after a second rollout.
+   Keep a protected backup independent of the node for disaster recovery.
+
+The admin Secret seeds the initial account. For an existing database, rotate
+the password in Grafana and update the operator-managed Secret to match.
