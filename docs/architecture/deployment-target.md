@@ -94,7 +94,9 @@ Key wiring details:
   `kubectl apply -k deploy/base/monitoring`. It adds `kube-state-metrics`,
   `node-exporter`, VictoriaMetrics single (`vmsingle`), Loki, two Alloy
   DaemonSets (`alloy` for logs, `alloy-cadvisor` for container usage), and
-  Grafana with its own `Ingress/grafana`. Components, scrape targets, and
+  Grafana with its own `Ingress/grafana`. Grafana uses one SQLite writer,
+  a 1 GiB `grafana-data` PVC and `Recreate` rollouts. Migrate existing ephemeral
+  data before applying the Deployment. Components, scrape targets, and
   resource requests are documented in `deploy/base/monitoring/README.md`.
 
 ## Initial Resource Budget
